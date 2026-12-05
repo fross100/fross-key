@@ -10,6 +10,7 @@ repository = "https://github.com/fross100/fross-key"
 
 [workspace.dependencies]
 fross-key-proto = { path = "crates/fross-key-proto" }
+fross-key-keys = { path = "crates/fross-key-keys" }
 
 [profile.release]
 panic = "abort"

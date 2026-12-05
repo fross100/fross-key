@@ -4,26 +4,58 @@ Phone biometrics as an authentication factor for Linux privilege elevation and
 screen unlock. Face ID / Touch ID gates a hardware-bound P-256 key in the Secure
 Enclave; the PC verifies a signature over a single-use challenge.
 
-See [PLAN.md](PLAN.md) for the full plan, decisions, and milestones.
+See [PLAN.md](PLAN.md) for the full plan, decisions, and milestones, and
+[docs/M0-FINDINGS.md](docs/M0-FINDINGS.md) for why iOS signing is deferred.
 
 ## Status
 
-Pre-M1 scaffold. Nothing here is installable or safe to wire into PAM yet.
+**M1 complete** (core flow works without iOS). M2 (PAM) is next.
+
+```
+daemon   in-memory token store, atomic single-use transitions, unix socket + HTTP
+proto    canonical signed request line, 8 tests
+keys     ECDSA P-256 sign/verify, 3 tests
+cli      ask / approve / deny / dev-key / status / pending
+pam      stub only — returns PAM_AUTHINFO_UNAVAIL, do not install
+ios      hello-world, signing blocked (see docs/M0-FINDINGS.md)
+```
+
+## Try the M1 flow
+
+```sh
+export FROSS_KEY_SOCKET=/tmp/fk/sock
+export FROSS_KEY_DEVICES=/tmp/fk/devices.d
+export FROSS_KEY_DEV_KEY=/tmp/fk/dev-key.hex
+export FROSS_KEY_BASE_URL=http://127.0.0.1:18722
+export FROSS_KEY_BIND=127.0.0.1:18722
+export FROSS_KEY_DISABLED=/tmp/fk/disabled
+
+cargo run -p fross-key-daemon &
+cargo run -p fross-key-cli -- dev-key
+cargo run -p fross-key-cli -- ask --cmd "pacman -Syu" &   # prints the approval URL
+cargo run -p fross-key-cli -- pending                     # shows the token
+cargo run -p fross-key-cli -- approve <token>             # signs as the phone would
+```
+
+Expected: `approved by dev in NNN ms`. Replaying the same token returns `409`.
 
 ## Layout
 
 ```
-crates/fross-key-proto    signed message format (implemented, tested)
-crates/fross-key-daemon   daemon skeleton
-crates/fross-key-cli      CLI skeleton
-crates/pam-fross-key      PAM module skeleton (never install yet)
+crates/fross-key-proto    signed message format
+crates/fross-key-keys     P-256 device keys
+crates/fross-key-daemon   token store, HTTP + unix socket
+crates/fross-key-cli      ask / approve / deny / dev-key
+crates/pam-fross-key      PAM module (stub)
 ios/FrossKey              SwiftUI app (hello-world)
-docs/                     protocol, threat model, recovery
+docs/                     protocol, threat model, recovery, M0 findings
 ```
 
 ## Build
 
 ```sh
 cargo test --workspace
-cargo build --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace --release
 ```
+

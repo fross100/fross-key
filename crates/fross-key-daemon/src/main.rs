@@ -1,48 +1,48 @@
-//! FrossKey daemon (skeleton).
+//! FrossKey daemon.
 //!
-//! M1 scope:
-//!   - hold pending requests keyed by single-use token (60 s TTL)
-//!   - `GET  /req/<token>`  -> request details for the phone
-//!   - `POST /req/<token>`  -> signed approval, verified against enrolled devices
-//!   - unix socket for `pam_fross_key` (root only, SO_PEERCRED checked)
+//! Listens on two surfaces:
+//!   1. a unix socket for the PAM module (root only, never network I/O in-process)
+//!   2. plain HTTP on 127.0.0.1, fronted by `tailscale serve` (or by the LAN
+//!      listener once M2 adds it)
 //!
-//! This skeleton binds only 127.0.0.1 and answers `/healthz`, which is enough to
-//! prove the `tailscale serve` path end to end before any crypto lands.
+//! The security boundary is the device signature over a single-use token and
+//! nonce. The network only carries the request.
 
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+mod config;
+mod http;
+mod ipc;
+mod store;
 
-const BIND: &str = "127.0.0.1:8722";
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
-fn main() -> std::io::Result<()> {
-    let listener = TcpListener::bind(BIND)?;
-    eprintln!("fross-keyd (skeleton) listening on http://{BIND}");
+fn main() {
+    let cfg = Arc::new(config::Config::from_env());
+    let store = Arc::new(store::Store::new());
 
-    for stream in listener.incoming() {
-        let Ok(mut stream) = stream else { continue };
-        let mut reader = BufReader::new(stream.try_clone()?);
-        let mut request_line = String::new();
-        let _ = reader.read_line(&mut request_line);
-        let path = request_line.split_whitespace().nth(1).unwrap_or("/");
-
-        // Drain headers so the connection closes cleanly.
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                break;
+    {
+        let cfg = Arc::clone(&cfg);
+        let store = Arc::clone(&store);
+        thread::spawn(move || {
+            if let Err(e) = http::serve(cfg, store) {
+                eprintln!("fross-keyd: http server failed: {e}");
             }
-        }
-
-        let (status, body) = match path {
-            "/healthz" => ("200 OK", "ok\n"),
-            _ => ("404 Not Found", "not implemented\n"),
-        };
-        let response = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = stream.write_all(response.as_bytes());
-        let _ = stream.flush();
+        });
     }
-    Ok(())
+
+    {
+        let store = Arc::clone(&store);
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_secs(60));
+                store.sweep();
+            }
+        });
+    }
+
+    if let Err(e) = ipc::serve(Arc::clone(&cfg), store) {
+        eprintln!("fross-keyd: ipc server failed: {e}");
+        std::process::exit(1);
+    }
 }

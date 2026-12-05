@@ -1,9 +1,11 @@
 [package]
 name = "fross-key-cli"
-description = "FrossKey command line: pair, approve, status, doctor, disable"
+description = "FrossKey command line: ask, approve, deny, dev-key, status"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
+fross-key-keys.workspace = true
+serde_json = "1"
