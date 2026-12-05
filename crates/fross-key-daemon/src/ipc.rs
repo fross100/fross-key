@@ -120,7 +120,11 @@ fn handle(stream: UnixStream, cfg: &Config, store: &Store, audit: &Audit) -> io:
         ],
     );
 
-    let url = format!("{}/req/{}", cfg.base_url.trim_end_matches('/'), token);
+    let code = store
+        .snapshot(&token)
+        .map(|s| s.code)
+        .unwrap_or_else(|| token.clone());
+    let url = format!("{}/r/{}", cfg.base_url.trim_end_matches('/'), code);
     writeln!(
         writer,
         "{}",

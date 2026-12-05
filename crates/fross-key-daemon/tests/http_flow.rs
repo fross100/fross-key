@@ -247,3 +247,46 @@ fn health_reports_device_count() {
     assert_eq!(status, 200);
     assert!(body.contains("\"devices\":1"));
 }
+
+#[test]
+fn short_code_resolves_to_the_same_request() {
+    let f = fixture();
+    let (token, signing) = f
+        .store
+        .create(request(60), "mysql -p secret".into())
+        .unwrap();
+    let code = f.store.snapshot(&token).unwrap().code;
+    assert_eq!(code.len(), 8, "short codes must stay typeable");
+
+    // the short form must serve the same details
+    let (status, body) = call(f.port, "GET", &format!("/r/{code}"), "application/json", "");
+    assert_eq!(status, 200);
+    assert!(body.contains(&token));
+    assert!(body.contains(&code));
+
+    // and accept the approval
+    let signature = fross_key_keys::sign(&f.key, signing.as_bytes());
+    let payload = format!("{{\"signature\":\"{signature}\"}}");
+    let (status, _) = call(
+        f.port,
+        "POST",
+        &format!("/r/{code}"),
+        "application/json",
+        &payload,
+    );
+    assert_eq!(status, 200);
+
+    // single use still holds across both identifiers
+    let (status, _) = call(
+        f.port,
+        "POST",
+        &format!("/req/{token}"),
+        "application/json",
+        &payload,
+    );
+    assert_eq!(status, 409);
+
+    // unknown short code
+    let (status, _) = call(f.port, "GET", "/r/deadbeef", "application/json", "");
+    assert_eq!(status, 404);
+}

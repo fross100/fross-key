@@ -8,11 +8,15 @@ Wants=network-online.target
 Type=simple
 User=root
 Group=root
-ExecStart=/usr/bin/fross-keyd
+ExecStart=/usr/local/bin/fross-keyd
 Restart=on-failure
 RestartSec=2s
 
 # Hardening. The daemon needs: the unix socket dir, its config dir, a LAN socket.
+# Public base URL the phone opens. Machine-specific; see `tailscale status --json`.
+Environment=FROSS_KEY_BASE_URL=https://fromarchy.tailf2a03a.ts.net
+Environment=FROSS_KEY_TTL=60
+
 RuntimeDirectory=fross-key
 RuntimeDirectoryMode=0750
 StateDirectory=fross-key

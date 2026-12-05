@@ -98,6 +98,14 @@ fn route(
     store: &Store,
     audit: &Audit,
 ) -> Reply {
+    // `/r/<code>` is the short form shown in the PAM prompt; `/req/<token>` is the
+    // canonical one the app uses. Both resolve to the same request.
+    let normalized = match path.strip_prefix("/r/") {
+        Some(rest) => format!("/req/{rest}"),
+        None => path.to_string(),
+    };
+    let path = normalized.as_str();
+
     match (method, path) {
         ("GET", "/healthz") => {
             json_reply("200 OK", json!({"ok": true, "devices": device_count(cfg)}))
@@ -112,7 +120,10 @@ fn route(
                 .collect();
             json_reply("200 OK", json!({"pending": items}))
         }
-        ("GET", p) if p.starts_with("/req/") => match store.snapshot(&p[5..]) {
+        ("GET", p) if p.starts_with("/req/") => match store
+            .resolve(&p[5..])
+            .and_then(|token| store.snapshot(&token))
+        {
             Some(snapshot) if wants_html => (
                 "200 OK",
                 "text/html; charset=utf-8",
@@ -134,8 +145,10 @@ fn route(
         },
         ("POST", p) if p.starts_with("/req/") && p.ends_with("/deny") => {
             let token = &p[5..p.len() - 5];
-            if store
-                .snapshot(token)
+            let resolved = store.resolve(token);
+            if resolved
+                .as_deref()
+                .and_then(|t| store.snapshot(t))
                 .map(|s| s.status == "expired")
                 .unwrap_or(true)
             {
@@ -144,8 +157,8 @@ fn route(
                     json!({"error": "unknown or expired token"}),
                 );
             }
-            if store.deny(token) {
-                if let Some(snapshot) = store.snapshot(token) {
+            if resolved.as_deref().map(|t| store.deny(t)).unwrap_or(false) {
+                if let Some(snapshot) = resolved.as_deref().and_then(|t| store.snapshot(t)) {
                     audit.record(
                         "denied",
                         token,
@@ -162,7 +175,14 @@ fn route(
     }
 }
 
-fn approve(token: &str, body: &[u8], cfg: &Config, store: &Store, audit: &Audit) -> Reply {
+fn approve(id: &str, body: &[u8], cfg: &Config, store: &Store, audit: &Audit) -> Reply {
+    let Some(token) = store.resolve(id) else {
+        return json_reply(
+            "404 Not Found",
+            json!({"error": "unknown or expired token"}),
+        );
+    };
+    let token = token.as_str();
     let Some(snapshot) = store.snapshot(token) else {
         return json_reply(
             "404 Not Found",
@@ -231,6 +251,7 @@ fn approve(token: &str, body: &[u8], cfg: &Config, store: &Store, audit: &Audit)
 fn snapshot_json(s: crate::store::Snapshot) -> serde_json::Value {
     json!({
         "token": s.token,
+        "code": s.code,
         "service": s.service,
         "user": s.user,
         "tty": s.tty,
@@ -257,7 +278,7 @@ fn device_count(cfg: &Config) -> usize {
 
 fn approval_page(snapshot: &crate::store::Snapshot, cfg: &Config) -> String {
     let base = cfg.base_url.trim_end_matches('/');
-    let https_url = format!("{base}/req/{}", snapshot.token);
+    let https_url = format!("{base}/r/{}", snapshot.code);
     let deep_link = format!("frosskey://approve?url={}", percent_encode(&https_url));
 
     let body = format!(

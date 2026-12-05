@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 @Observable
 @MainActor
@@ -11,9 +12,57 @@ final class AppModel {
     var errorMessage: String?
     var pastedURL = ""
     var busy = false
+    var watching = false
+
+    private var watchTask: Task<Void, Never>?
+    private let watchBaseKey = "frosskey.watchBase"
 
     init() {
         loadDeviceKey()
+    }
+
+    /// Daemon address learned from the first approval link, so the app can poll
+    /// for requests without one.
+    var watchBase: URL? {
+        get {
+            UserDefaults.standard.string(forKey: watchBaseKey).flatMap(URL.init(string:))
+        }
+        set {
+            UserDefaults.standard.set(newValue?.absoluteString, forKey: watchBaseKey)
+        }
+    }
+
+    func toggleWatching() {
+        watching ? stopWatching() : startWatching()
+    }
+
+    func startWatching() {
+        guard let base = watchBase else {
+            errorMessage = "Open one approval link first, so FrossKey learns your daemon address."
+            return
+        }
+        guard watchTask == nil else { return }
+        errorMessage = nil
+        watching = true
+        UIApplication.shared.isIdleTimerDisabled = true
+
+        watchTask = Task { @MainActor in
+            while watching && !Task.isCancelled {
+                if let item = try? await DaemonClient.pending(at: base).first,
+                   let url = URL(string: base.absoluteString + "/r/" + item.code) {
+                    open(url)
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+        }
+    }
+
+    func stopWatching() {
+        watching = false
+        watchTask?.cancel()
+        watchTask = nil
+        UIApplication.shared.isIdleTimerDisabled = false
     }
 
     func loadDeviceKey() {
@@ -43,6 +92,7 @@ final class AppModel {
             errorMessage = "That link is not a FrossKey approval URL."
             return
         }
+        watchBase = target.baseURL
         self.target = target
         details = nil
         message = ""
@@ -80,6 +130,7 @@ final class AppModel {
             let device = try await DaemonClient(target: target).approve(signature: signature)
             message = "Approved as \(device)"
             self.details = nil
+            if watching { restartWatching() }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -93,9 +144,16 @@ final class AppModel {
             _ = try await DaemonClient(target: target).deny()
             message = "Denied"
             details = nil
+            if watching { restartWatching() }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func restartWatching() {
+        watchTask?.cancel()
+        watchTask = nil
+        startWatching()
     }
 
     func reset() {

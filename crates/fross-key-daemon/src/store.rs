@@ -22,6 +22,8 @@ pub enum State {
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub token: String,
+    /// Short, typeable alias for the same request (`/r/<code>`).
+    pub code: String,
     pub service: String,
     pub user: String,
     pub tty: String,
@@ -68,8 +70,11 @@ impl Store {
         OsRng.fill_bytes(&mut bytes);
         let token = fross_key_keys::to_hex(&bytes);
 
+        let mut map = self.inner.lock().unwrap();
+        let code = Self::unique_code(&map);
         let snapshot = Snapshot {
             token: token.clone(),
+            code,
             service: req.service,
             user: req.user,
             tty: req.tty,
@@ -81,7 +86,6 @@ impl Store {
             status: "pending",
         };
 
-        let mut map = self.inner.lock().unwrap();
         map.insert(
             token.clone(),
             Record {
@@ -93,9 +97,45 @@ impl Store {
         Ok((token, snapshot.signing))
     }
 
+    /// Four random bytes, 8 hex characters — short enough to type, wide enough
+    /// that guessing within a 60 s window is impractical. Collisions are retried.
+    fn unique_code(map: &HashMap<String, Record>) -> String {
+        for _ in 0..8 {
+            let mut bytes = [0u8; 4];
+            OsRng.fill_bytes(&mut bytes);
+            let code = fross_key_keys::to_hex(&bytes);
+            if !map.values().any(|r| r.snapshot.code == code) {
+                return code;
+            }
+        }
+        // Fall back to the full token width rather than looping forever.
+        let mut bytes = [0u8; 8];
+        OsRng.fill_bytes(&mut bytes);
+        fross_key_keys::to_hex(&bytes)
+    }
+
+    /// Accept either the full token or the short code, returning the token.
+    pub fn resolve(&self, id: &str) -> Option<String> {
+        let map = self.inner.lock().unwrap();
+        if let Some(record) = map.get(id) {
+            return Some(record.snapshot.token.clone());
+        }
+        map.values()
+            .find(|r| r.snapshot.code == id)
+            .map(|r| r.snapshot.token.clone())
+    }
+
     pub fn snapshot(&self, token: &str) -> Option<Snapshot> {
         let map = self.inner.lock().unwrap();
-        map.get(token).map(|r| {
+        let token = map
+            .get(token)
+            .map(|r| r.snapshot.token.clone())
+            .or_else(|| {
+                map.values()
+                    .find(|r| r.snapshot.code == token)
+                    .map(|r| r.snapshot.token.clone())
+            })?;
+        map.get(&token).map(|r| {
             let mut s = r.snapshot.clone();
             s.status = match r.state {
                 State::Pending if now() >= s.expires => "expired",

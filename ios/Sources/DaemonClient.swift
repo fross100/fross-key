@@ -127,3 +127,39 @@ struct DaemonClient {
         }
     }
 }
+
+struct PendingItem: Decodable {
+    let token: String
+    let code: String
+    let cmd: String
+    let service: String
+}
+
+private struct PendingResponse: Decodable {
+    let pending: [PendingItem]
+}
+
+extension DaemonClient {
+    /// Poll for a pending request while the app is in the foreground. This is what
+    /// makes the approval appear on its own, without opening a link.
+    static func pending(at base: URL) async throws -> [PendingItem] {
+        var request = URLRequest(url: base.appendingPathComponent("pending"))
+        request.httpMethod = "GET"
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        let session = URLSession(configuration: config)
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                throw DaemonError.malformedResponse
+            }
+            return try JSONDecoder().decode(PendingResponse.self, from: data).pending
+        } catch let error as DaemonError {
+            throw error
+        } catch {
+            throw DaemonError.transport(error.localizedDescription)
+        }
+    }
+}

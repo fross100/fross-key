@@ -43,12 +43,33 @@ private struct StatusCard: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Waiting for a request")
+        VStack(alignment: .leading, spacing: 10) {
+            Text(model.watching ? "Listening for requests" : "Waiting for a request")
                 .font(.headline)
-            Text("Run `sudo` on your machine, then open the link it prints — or paste it below.")
+            Text("Run `sudo` on your machine. With listening on, the request appears here by itself; otherwise open the link it prints, or paste it below.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+
+            Button {
+                model.toggleWatching()
+            } label: {
+                Label(
+                    model.watching ? "Stop listening" : "Listen for requests",
+                    systemImage: model.watching ? "stop.circle" : "ear"
+                )
+            }
+            .buttonStyle(.borderedProminent)
+
+            if let base = model.watchBase {
+                Text(base.absoluteString)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            } else {
+                Text("Open or paste one approval link first to teach the app your daemon.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
