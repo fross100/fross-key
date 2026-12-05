@@ -218,14 +218,14 @@ fn route(
                 json_reply("409 Conflict", json!({"error": "not pending"}))
             }
         }
-        ("POST", "/preauth") => preauth(body, cfg, store),
+        ("POST", "/preauth") => preauth(body, cfg, store, audit),
         ("POST", p) if p.starts_with("/req/") => approve(&p[5..], body, cfg, store, audit),
         _ => json_reply("404 Not Found", json!({"error": "no such route"})),
     }
 }
 
 /// Create an approval that exists before it is needed (lock screen).
-fn preauth(body: &[u8], cfg: &Config, store: &Store) -> Reply {
+fn preauth(body: &[u8], cfg: &Config, store: &Store, audit: &Audit) -> Reply {
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(body) else {
         return json_reply("400 Bad Request", json!({"error": "malformed json"}));
     };
@@ -265,6 +265,11 @@ fn preauth(body: &[u8], cfg: &Config, store: &Store) -> Reply {
                 .map(|s| s.code)
                 .unwrap_or_else(|| token.clone());
             let url = format!("{}/r/{}", cfg.base_url.trim_end_matches('/'), code);
+            audit.record(
+                "preauth_created",
+                &token,
+                &[("service", service), ("user", user)],
+            );
             json_reply("200 OK", json!({"token": token, "code": code, "url": url}))
         }
         Err(e) => json_reply("400 Bad Request", json!({"error": e.to_string()})),

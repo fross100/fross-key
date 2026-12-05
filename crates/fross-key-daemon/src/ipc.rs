@@ -77,7 +77,15 @@ fn handle(stream: UnixStream, cfg: &Config, store: &Store, audit: &Audit) -> io:
     };
 
     if ask.action.as_deref() == Some("check_preauth") {
-        let approved = store.take_preauth(&ask.service, &ask.user);
+        let taken = store.take_preauth(&ask.service, &ask.user);
+        let approved = taken.is_some();
+        if let Some(token) = &taken {
+            audit.record(
+                "preauth_consumed",
+                token,
+                &[("service", &ask.service), ("user", &ask.user)],
+            );
+        }
         writeln!(
             writer,
             "{}",

@@ -237,7 +237,7 @@ impl Store {
 
     /// Consume an approved pre-authorisation for `service` + `user`.
     /// Single use: the first caller wins, later ones get `false`.
-    pub fn take_preauth(&self, service: &str, user: &str) -> bool {
+    pub fn take_preauth(&self, service: &str, user: &str) -> Option<String> {
         let mut map = self.inner.lock().unwrap();
         let now = now();
         for record in map.values_mut() {
@@ -250,10 +250,10 @@ impl Store {
             {
                 record.consumed = true;
                 record.snapshot.status = "consumed";
-                return true;
+                return Some(record.snapshot.token.clone());
             }
         }
-        false
+        None
     }
 
     pub fn tokens(&self) -> Vec<String> {
@@ -347,14 +347,24 @@ mod tests {
         let (token, _) = store.create_preauth(r, "unlock".into()).unwrap();
 
         // not approved yet
-        assert!(!store.take_preauth("omarchy-lock-password", "fross"));
+        assert!(
+            store
+                .take_preauth("omarchy-lock-password", "fross")
+                .is_none()
+        );
         // wrong service must not match
         assert!(store.approve(&token, "dev"));
-        assert!(!store.take_preauth("sudo", "fross"));
+        assert!(store.take_preauth("sudo", "fross").is_none());
 
-        assert!(store.take_preauth("omarchy-lock-password", "fross"));
         assert!(
-            !store.take_preauth("omarchy-lock-password", "fross"),
+            store
+                .take_preauth("omarchy-lock-password", "fross")
+                .is_some()
+        );
+        assert!(
+            store
+                .take_preauth("omarchy-lock-password", "fross")
+                .is_none(),
             "a preauth is consumed once"
         );
     }
