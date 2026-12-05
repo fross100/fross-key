@@ -1,0 +1,44 @@
+[Unit]
+Description=FrossKey authentication daemon
+Documentation=file:///usr/share/doc/fross-key/PROTOCOL.md
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/fross-keyd
+Restart=on-failure
+RestartSec=2s
+
+# Hardening. The daemon needs: the unix socket dir, its config dir, a LAN socket.
+RuntimeDirectory=fross-key
+RuntimeDirectoryMode=0750
+StateDirectory=fross-key
+ConfigurationDirectory=fross-key
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

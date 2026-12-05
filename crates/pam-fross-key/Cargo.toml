@@ -1,0 +1,11 @@
+[package]
+name = "pam-fross-key"
+description = "PAM module for FrossKey (never install before M2 exit criteria pass)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "pam_fross_key"
+crate-type = ["cdylib"]

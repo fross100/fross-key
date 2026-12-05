@@ -1,0 +1,9 @@
+[package]
+name = "fross-key-cli"
+description = "FrossKey command line: pair, approve, status, doctor, disable"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

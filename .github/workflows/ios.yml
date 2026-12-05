@@ -1,0 +1,47 @@
+name: ios
+
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**"]
+  workflow_dispatch:
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate --spec ios/project.yml
+
+      - name: Archive (unsigned)
+        run: |
+          xcodebuild archive \
+            -project ios/FrossKey.xcodeproj \
+            -scheme FrossKey \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/FrossKey.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package unsigned .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/FrossKey.xcarchive/Products/Applications/FrossKey.app Payload/
+          zip -qry FrossKey-unsigned.ipa Payload
+          ls -lh FrossKey-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrossKey-unsigned-ipa
+          path: FrossKey-unsigned.ipa
+          if-no-files-found: error

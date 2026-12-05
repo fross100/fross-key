@@ -1,0 +1,9 @@
+# /etc/pam.d/fross-key-test  — development only, never referenced by a real service
+#%PAM-1.0
+auth     sufficient  pam_fross_key.so
+auth     include     system-auth
+account  include     system-auth
+session  include     system-auth
+
+# Test with:
+#   pamtester fross-key-test "$USER" authenticate

@@ -1,0 +1,9 @@
+[package]
+name = "fross-key-proto"
+description = "Wire format for FrossKey authentication requests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
