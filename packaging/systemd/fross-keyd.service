@@ -7,7 +7,9 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-Group=root
+# The lock screen authenticates as the desktop user, not root, so the socket and
+# runtime dir must be reachable by that user's group.
+Group=fross
 ExecStart=/usr/local/bin/fross-keyd
 Restart=on-failure
 RestartSec=2s
