@@ -200,6 +200,7 @@ pub unsafe extern "C" fn pam_sm_authenticate(
     argv: *mut *const c_char,
 ) -> c_int {
     let args = unsafe { parse_args(argc, argv) };
+    eprintln!("fross-key pam: entered, preauth_only={}", args.preauth_only);
 
     if args.disabled.exists() {
         return PAM_AUTHINFO_UNAVAIL;
@@ -236,12 +237,6 @@ pub unsafe extern "C" fn pam_sm_authenticate(
         // No approval waiting: let the password through immediately.
         return PAM_AUTHINFO_UNAVAIL;
     }
-
-    // Diagnostic: visible in the locker's journal. Never contains secrets.
-    eprintln!(
-        "fross-key pam: service={service} user={username} preauth_only={}",
-        args.preauth_only
-    );
 
     let cmd = command_description(&service);
     let payload = serde_json::json!({
