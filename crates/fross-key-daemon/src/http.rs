@@ -125,8 +125,36 @@ fn route(
                     let https_url = format!("{base}/r/{}", snapshot.code);
                     let deep_link =
                         format!("frosskey://approve?url={}", percent_encode(&https_url));
-                    ("200 OK", "text/plain; charset=utf-8", deep_link)
+                    if wants_html {
+                        // A browser (or a Shortcut opening this URL) lands here; jump
+                        // straight into the app, with a button as the fallback because
+                        // iOS may refuse an automatic custom-scheme navigation.
+                        let body = format!(
+                            "<p>Opening FrossKey…</p>
+                             <p><a class=\"btn\" href=\"{deep}\">Open FrossKey</a></p>
+                             <p class=\"hint\">{cmd}</p>
+                             <script>location.href=\"{deep}\";</script>",
+                            deep = escape_attr(&deep_link),
+                            cmd = escape(&snapshot.cmd_text)
+                        );
+                        (
+                            "200 OK",
+                            "text/html; charset=utf-8",
+                            page("Approval waiting", &body),
+                        )
+                    } else {
+                        ("200 OK", "text/plain; charset=utf-8", deep_link)
+                    }
                 }
+                None if wants_html => (
+                    "200 OK",
+                    "text/html; charset=utf-8",
+                    page(
+                        "Nothing waiting",
+                        "<p>No pending FrossKey request.</p>
+                         <p class=\"hint\">Run <code>sudo</code> and open this again.</p>",
+                    ),
+                ),
                 None => ("200 OK", "text/plain; charset=utf-8", String::new()),
             }
         }
