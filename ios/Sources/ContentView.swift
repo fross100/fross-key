@@ -66,9 +66,17 @@ private struct StatusCard: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             } else {
-                Text("Open or paste one approval link first to teach the app your daemon.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Daemon address")
+                    .font(.caption.weight(.semibold))
+                HStack {
+                    TextField("https://fromarchy.tailf2a03a.ts.net", text: $model.daemonAddress)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    Button("Save") { model.saveDaemonAddress() }
+                        .buttonStyle(.bordered)
+                }
             }
         }
     }

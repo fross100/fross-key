@@ -42,7 +42,9 @@ struct ApprovalTarget: Equatable {
     init?(url: URL) {
         guard url.scheme == "http" || url.scheme == "https" else { return nil }
         let parts = url.path.split(separator: "/").map(String.init)
-        guard parts.count >= 2, parts[parts.count - 2] == "req" else { return nil }
+        guard parts.count >= 2,
+              parts[parts.count - 2] == "req" || parts[parts.count - 2] == "r"
+        else { return nil }
         guard let host = url.host else { return nil }
 
         var components = URLComponents()

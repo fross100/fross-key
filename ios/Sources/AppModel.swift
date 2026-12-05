@@ -16,6 +16,8 @@ final class AppModel {
 
     private var watchTask: Task<Void, Never>?
     private let watchBaseKey = "frosskey.watchBase"
+    var daemonAddress: String =
+        UserDefaults.standard.string(forKey: "frosskey.watchBase") ?? ""
 
     init() {
         loadDeviceKey()
@@ -30,6 +32,21 @@ final class AppModel {
         set {
             UserDefaults.standard.set(newValue?.absoluteString, forKey: watchBaseKey)
         }
+    }
+
+    func saveDaemonAddress() {
+        let trimmed = daemonAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              url.scheme == "https" || url.scheme == "http",
+              url.host != nil
+        else {
+            errorMessage = "Enter a URL like https://fromarchy.tailf2a03a.ts.net"
+            return
+        }
+        watchBase = url
+        daemonAddress = url.absoluteString
+        errorMessage = nil
+        message = "Daemon address saved"
     }
 
     func toggleWatching() {
@@ -93,6 +110,7 @@ final class AppModel {
             return
         }
         watchBase = target.baseURL
+        daemonAddress = target.baseURL.absoluteString
         self.target = target
         details = nil
         message = ""
