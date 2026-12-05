@@ -1,36 +1,268 @@
-//! `pam_fross_key.so` (skeleton).
+//! `pam_fross_key.so` — asks the daemon for a signature from the enrolled phone.
 //!
-//! Rules this module must never break:
+//! Invariants (see docs/THREAT-MODEL.md):
 //!
-//!   1. No network I/O. It talks to `fross-keyd` over a root-only unix socket.
-//!   2. Any failure (daemon down, timeout, no enrolled devices, disabled flag)
-//!      returns `PAM_AUTHINFO_UNAVAIL` so the password path still works.
-//!   3. Never return `PAM_ABORT` or `PAM_PERM`.
-//!   4. `panic = "abort"`, bounded reads, no parsing of PAM-provided text.
+//!   1. No network I/O. Only a root-owned unix socket to `fross-keyd`.
+//!   2. Every failure maps to `PAM_AUTHINFO_UNAVAIL`, so the password path stays
+//!      available. Only an explicit "denied" maps to `PAM_AUTH_ERR`.
+//!   3. Never `PAM_ABORT` / `PAM_PERM` / `PAM_SUCCESS` on error.
+//!   4. No panics: the module is linked into `sudo` with `panic = "abort"`.
 //!
-//! This stub always returns `PAM_AUTHINFO_UNAVAIL`, which is the safe failure
-//! direction, but it is still not installable: M2 owns the real implementation.
+//! The command being authorised is read from `/proc/self/cmdline`: PAM modules run
+//! *inside* the invoking process, so for `sudo pacman -Syu` this sees the sudo
+//! argv directly. That binds the approval to the whole invocation, which is
+//! stricter than binding to the post-option command.
+
+mod ffi;
 
 use core::ffi::{c_char, c_int, c_void};
+use std::ffi::{CStr, CString};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::ptr::null;
+use std::time::Duration;
 
-// Linux-PAM return codes.
-const PAM_AUTHINFO_UNAVAIL: c_int = 9;
+use ffi::*;
 
-const _: () = {
-    // Compile-time guard: the module must not be built with unwinding panics.
-    // (`panic = "abort"` is set in the workspace release profile.)
-};
+const DEFAULT_SOCKET: &str = "/run/fross-key/sock";
+const DEFAULT_DISABLED: &str = "/etc/fross-key/disabled";
+const DEFAULT_DEVICES: &str = "/etc/fross-key/devices.d";
+const DEFAULT_TIMEOUT_MS: u64 = 8000;
+
+struct Args {
+    socket: PathBuf,
+    timeout_ms: u64,
+    disabled: PathBuf,
+    devices: PathBuf,
+}
+
+impl Args {
+    fn default() -> Self {
+        Args {
+            socket: PathBuf::from(DEFAULT_SOCKET),
+            timeout_ms: DEFAULT_TIMEOUT_MS,
+            disabled: PathBuf::from(DEFAULT_DISABLED),
+            devices: PathBuf::from(DEFAULT_DEVICES),
+        }
+    }
+}
 
 /// # Safety
-/// Called by libpam with a valid `pam_handle_t`. This stub never dereferences it.
+/// `argv` must be a valid array of `argc` NUL-terminated C strings, as supplied
+/// by libpam.
+unsafe fn parse_args(argc: c_int, argv: *mut *const c_char) -> Args {
+    let mut args = Args::default();
+    if argv.is_null() || argc <= 0 {
+        return args;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(argv, argc as usize) };
+    for entry in slice {
+        if entry.is_null() {
+            continue;
+        }
+        let raw = unsafe { CStr::from_ptr(*entry) };
+        let Some(text) = raw.to_str().ok() else {
+            continue;
+        };
+        if let Some(v) = text.strip_prefix("timeout=") {
+            if let Ok(secs) = v.parse::<u64>() {
+                args.timeout_ms = secs.clamp(1, 60) * 1000;
+            }
+        } else if let Some(v) = text.strip_prefix("socket=").filter(|v| !v.is_empty()) {
+            args.socket = PathBuf::from(v);
+        } else if let Some(v) = text.strip_prefix("disabled=").filter(|v| !v.is_empty()) {
+            args.disabled = PathBuf::from(v);
+        } else if let Some(v) = text.strip_prefix("devices=").filter(|v| !v.is_empty()) {
+            args.devices = PathBuf::from(v);
+        }
+    }
+    args
+}
+
+/// # Safety
+/// `pamh` must be a valid PAM handle.
+unsafe fn item_string(pamh: PamHandle, item_type: c_int) -> Option<String> {
+    let mut ptr: *const c_void = null();
+    let rc = unsafe { pam_get_item(pamh, item_type, &mut ptr) };
+    if rc != PAM_SUCCESS || ptr.is_null() {
+        return None;
+    }
+    let c = unsafe { CStr::from_ptr(ptr as *const c_char) };
+    c.to_str().ok().map(str::to_owned)
+}
+
+/// # Safety
+/// `pamh` must be a valid PAM handle.
+unsafe fn user(pamh: PamHandle) -> Option<String> {
+    let mut ptr: *const c_char = null();
+    let rc = unsafe { pam_get_user(pamh, &mut ptr, null()) };
+    if rc != PAM_SUCCESS || ptr.is_null() {
+        return None;
+    }
+    let c = unsafe { CStr::from_ptr(ptr) };
+    c.to_str().ok().map(str::to_owned)
+}
+
+/// Best-effort description of what is being authorised.
+fn command_description(service: &str) -> String {
+    let raw = std::fs::read("/proc/self/cmdline").unwrap_or_default();
+    let parts: Vec<&str> = raw
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| std::str::from_utf8(s).ok())
+        .collect();
+
+    let Some(argv0) = parts.first() else {
+        return service.to_string();
+    };
+    let program = argv0.rsplit('/').next().unwrap_or(argv0);
+
+    match program {
+        "sudo" | "sudoedit" | "doas" | "pkexec" | "su" => {
+            let rest = &parts[1..];
+            if rest.is_empty() {
+                format!("{service} (interactive)")
+            } else {
+                rest.join(" ")
+            }
+        }
+        // Screen lock and other services have no meaningful command line.
+        _ => format!("{service}: sign in"),
+    }
+}
+
+/// # Safety
+/// `pamh` must be a valid PAM handle.
+unsafe fn show(pamh: PamHandle, text: &str) {
+    let Ok(c_text) = CString::new(text) else {
+        return;
+    };
+    let fmt = c"%s";
+    let _ = unsafe {
+        pam_prompt(
+            pamh,
+            PAM_TEXT_INFO,
+            null::<*mut c_char>() as *mut *mut c_char,
+            fmt.as_ptr(),
+            c_text.as_ptr(),
+        )
+    };
+}
+
+/// # Safety
+/// Called by libpam with a valid handle. Anything else is a programming error in
+/// the caller, not something this module can recover from.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pam_sm_authenticate(
-    _pamh: *mut c_void,
+    pamh: PamHandle,
+    _flags: c_int,
+    argc: c_int,
+    argv: *mut *const c_char,
+) -> c_int {
+    let args = unsafe { parse_args(argc, argv) };
+
+    if args.disabled.exists() {
+        return PAM_AUTHINFO_UNAVAIL;
+    }
+
+    // With no enrolled device there is nothing to verify against: stay out of the
+    // way so password auth still works on a fresh install.
+    let enrolled = std::fs::read_dir(&args.devices)
+        .map(|d| {
+            d.filter_map(Result::ok)
+                .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("pub"))
+                .count()
+        })
+        .unwrap_or(0);
+    if enrolled == 0 {
+        return PAM_AUTHINFO_UNAVAIL;
+    }
+
+    let Some(username) = (unsafe { user(pamh) }) else {
+        return PAM_AUTHINFO_UNAVAIL;
+    };
+    let service = unsafe { item_string(pamh, PAM_SERVICE) }.unwrap_or_else(|| "unknown".into());
+    let tty = unsafe { item_string(pamh, PAM_TTY) }.unwrap_or_else(|| "-".into());
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "localhost".into());
+
+    let cmd = command_description(&service);
+    let payload = serde_json::json!({
+        "service": service,
+        "user": username,
+        "tty": tty,
+        "host": host,
+        "cmd": cmd,
+        "timeout_ms": args.timeout_ms,
+    });
+
+    let Ok(stream) = UnixStream::connect(&args.socket) else {
+        return PAM_AUTHINFO_UNAVAIL;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(args.timeout_ms + 2000)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(2000)));
+
+    let Ok(mut writer) = stream.try_clone() else {
+        return PAM_AUTHINFO_UNAVAIL;
+    };
+    if writeln!(writer, "{payload}").is_err() {
+        return PAM_AUTHINFO_UNAVAIL;
+    }
+
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        return PAM_AUTHINFO_UNAVAIL;
+    }
+
+    let first: serde_json::Value = match serde_json::from_str(&line) {
+        Ok(v) => v,
+        Err(_) => return PAM_AUTHINFO_UNAVAIL,
+    };
+
+    if first.get("error").is_some() {
+        return PAM_AUTHINFO_UNAVAIL;
+    }
+    if let Some(url) = first.get("url").and_then(|v| v.as_str()) {
+        unsafe { show(pamh, &format!("FrossKey: approve at {url}")) };
+    }
+
+    line.clear();
+    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        return PAM_AUTHINFO_UNAVAIL;
+    }
+    let second: serde_json::Value = match serde_json::from_str(&line) {
+        Ok(v) => v,
+        Err(_) => return PAM_AUTHINFO_UNAVAIL,
+    };
+
+    match second.get("status").and_then(|v| v.as_str()) {
+        Some("approved") => PAM_SUCCESS,
+        Some("denied") => PAM_AUTH_ERR,
+        _ => PAM_AUTHINFO_UNAVAIL,
+    }
+}
+
+/// Credential management is a no-op: the factor is verified per authentication.
+#[unsafe(no_mangle)]
+pub extern "C" fn pam_sm_setcred(
+    _pamh: PamHandle,
     _flags: c_int,
     _argc: c_int,
-    _argv: *mut *const c_char,
+    _argv: *const *const c_char,
 ) -> c_int {
-    // TODO(M2): connect to /run/fross-key/sock, submit {service,user,tty,cmd},
-    // await approval with a bounded timeout, verify and return PAM_SUCCESS.
-    PAM_AUTHINFO_UNAVAIL
+    PAM_SUCCESS
+}
+
+/// Account management is left to the rest of the stack.
+#[unsafe(no_mangle)]
+pub extern "C" fn pam_sm_acct_mgmt(
+    _pamh: PamHandle,
+    _flags: c_int,
+    _argc: c_int,
+    _argv: *const *const c_char,
+) -> c_int {
+    PAM_IGNORE
 }

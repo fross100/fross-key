@@ -240,6 +240,9 @@ dependencies = [
 [[package]]
 name = "pam-fross-key"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "pem-rfc7468"

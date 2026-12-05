@@ -27,3 +27,16 @@
 3. Any failure direction is "no privilege": `PAM_AUTHINFO_UNAVAIL`, never `PAM_SUCCESS`.
 4. Editing `system-auth` is forbidden — sshd inherits it.
 5. Tokens are hashed before logging; no secrets in journald.
+
+## Known bypasses (do not paper over these)
+
+| Bypass | Effect | Mitigation |
+|---|---|---|
+| `NOPASSWD` in sudoers | sudo skips `pam_authenticate` entirely, so the factor never runs | remove `NOPASSWD` on any account that relies on FrossKey |
+| sudo timestamp cache (`sudo -v`, default 15 min) | subsequent sudo calls do not re-authenticate | `Defaults timestamp_timeout=0` for full coverage |
+| root shell / `su` as root | no PAM auth needed for uid 0 | out of scope by definition |
+| polkit GUI prompts | not yet covered by v1 | add a `polkit-1` PAM service in a later phase |
+| SSH sessions | `sshd` uses its own stack | opt-in per service, never via `system-auth` |
+
+The first two matter most in practice: a FrossKey install with `NOPASSWD` or a
+long timestamp cache is decoration, not a factor.

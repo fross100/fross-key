@@ -9,16 +9,30 @@ See [PLAN.md](PLAN.md) for the full plan, decisions, and milestones, and
 
 ## Status
 
-**M1 complete** (core flow works without iOS). M2 (PAM) is next.
+**M1 and M2 complete.** Core flow and the PAM module are verified against a
+throwaway PAM service. Real rollout to `sudo` is deliberately deferred until the
+iOS app exists, because every prompt would otherwise wait for the timeout and fall
+back to a password.
 
 ```
 daemon   in-memory token store, atomic single-use transitions, unix socket + HTTP
 proto    canonical signed request line, 8 tests
 keys     ECDSA P-256 sign/verify, 3 tests
-cli      ask / approve / deny / dev-key / status / pending
-pam      stub only — returns PAM_AUTHINFO_UNAVAIL, do not install
+cli      ask / approve / deny / dev-key / status / pending / disable / enable
+pam      working module, verified return codes; installed but only referenced by
+         test services (/etc/pam.d/fross-key-test, /etc/pam.d/fross-key-only)
 ios      hello-world, signing blocked (see docs/M0-FINDINGS.md)
 ```
+
+### PAM return codes verified
+
+| Scenario | Result |
+|---|---|
+| phone approves | `0` (Success) |
+| phone denies | `7` (Authentication failure) |
+| no answer within `timeout=2` | `9` in 2.01 s |
+| `fross-key disable` | `9` in 0.010 s |
+| daemon down | `9` in 0.011 s |
 
 ## Try the M1 flow
 

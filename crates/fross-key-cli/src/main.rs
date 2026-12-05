@@ -21,6 +21,8 @@ fn main() {
         Some("deny") => decide(&args[1..], true),
         Some("status") => status(),
         Some("pending") => pending(),
+        Some("disable") => panic_switch(true),
+        Some("enable") => panic_switch(false),
         Some("--version") | Some("-V") => {
             println!("fross-key {}", env!("CARGO_PKG_VERSION"));
             0
@@ -46,7 +48,9 @@ fn usage() {
          \x20 approve <token|url>     sign and approve a pending request\n\
          \x20 deny <token|url>        sign and deny a pending request\n\
          \x20 status                  daemon health and enrolled device count\n\
-         \x20 pending                 list pending requests\n\n\
+         \x20 pending                 list pending requests\n\
+         \x20 disable                 panic switch: PAM falls back to password\n\
+         \x20 enable                  undo the panic switch\n\n\
          Env: FROSS_KEY_SOCKET, FROSS_KEY_BASE_URL, FROSS_KEY_DEVICES\n",
         env!("CARGO_PKG_VERSION")
     );
@@ -392,6 +396,53 @@ fn pending() -> i32 {
         Err(e) => {
             eprintln!("daemon unreachable: {e}");
             1
+        }
+    }
+}
+
+fn disabled_path() -> PathBuf {
+    std::env::var("FROSS_KEY_DISABLED")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            if is_root() {
+                PathBuf::from("/etc/fross-key/disabled")
+            } else {
+                dev_root().join("disabled")
+            }
+        })
+}
+
+fn panic_switch(disable: bool) -> i32 {
+    let path = disabled_path();
+    if disable {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::write(&path, b"disabled by fross-key disable\n") {
+            Ok(_) => {
+                println!("disabled: {} exists", path.display());
+                println!("pam_fross_key will return AUTHINFO_UNAVAIL; passwords still work");
+                0
+            }
+            Err(e) => {
+                eprintln!("cannot create {}: {e}", path.display());
+                1
+            }
+        }
+    } else {
+        match std::fs::remove_file(&path) {
+            Ok(_) => {
+                println!("enabled: removed {}", path.display());
+                0
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                println!("already enabled");
+                0
+            }
+            Err(e) => {
+                eprintln!("cannot remove {}: {e}", path.display());
+                1
+            }
         }
     }
 }
