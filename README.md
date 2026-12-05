@@ -39,6 +39,17 @@ Tests: 22 (16 unit + 6 HTTP integration).
 | `fross-key disable` | `9` in 0.010 s |
 | daemon down | `9` in 0.011 s |
 
+## Daily use
+
+| Way | How |
+|---|---|
+| **Listening** | FrossKey open → *Listen for requests* → run `sudo`, approve on the phone |
+| **Shortcut / Back Tap** | one action: `Open URLs` → `https://<daemon>/next` |
+| **Short link** | `https://<daemon>/r/<code>` printed by every prompt |
+
+Maintenance: re-sign the app every 7 days with Sideloadly (`docs/M0-FINDINGS.md`),
+and keep `usbmuxd` + `usbmuxd-tcp` running for that. Details: `docs/SHORTCUTS.md`.
+
 ## Try the M1 flow
 
 ```sh
