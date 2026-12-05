@@ -78,6 +78,12 @@ fn handle(stream: UnixStream, cfg: &Config, store: &Store, audit: &Audit) -> io:
 
     if ask.action.as_deref() == Some("check_preauth") {
         let taken = store.take_preauth(&ask.service, &ask.user);
+        eprintln!(
+            "fross-keyd: check_preauth service={} user={} -> {}",
+            ask.service,
+            ask.user,
+            if taken.is_some() { "approved" } else { "none" }
+        );
         let approved = taken.is_some();
         if let Some(token) = &taken {
             audit.record(

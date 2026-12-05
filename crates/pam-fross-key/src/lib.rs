@@ -237,6 +237,12 @@ pub unsafe extern "C" fn pam_sm_authenticate(
         return PAM_AUTHINFO_UNAVAIL;
     }
 
+    // Diagnostic: visible in the locker's journal. Never contains secrets.
+    eprintln!(
+        "fross-key pam: service={service} user={username} preauth_only={}",
+        args.preauth_only
+    );
+
     let cmd = command_description(&service);
     let payload = serde_json::json!({
         "service": service,
