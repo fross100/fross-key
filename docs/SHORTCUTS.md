@@ -12,19 +12,33 @@ GET https://<daemon>/next     ->  frosskey://approve?url=…   (or an empty body
 
 `text/plain`, no JSON to parse, newest pending request first.
 
-## Build the shortcut (2 actions)
+## Fastest setup: a home-screen icon (no Shortcuts at all)
+
+Open this in **Safari** on the phone, then **Share → Add to Home Screen**:
+
+```
+https://fromarchy.tailf2a03a.ts.net/next
+```
+
+Tapping that icon redirects straight into FrossKey when something is pending, or shows
+"Nothing waiting" otherwise. One tap, no JSON, no shortcut to build.
+
+## Build the shortcut (1 action)
 
 Open **Shortcuts → +** and add:
 
-**1. Get Contents of URL**
-- URL: `https://fromarchy.tailf2a03a.ts.net/next`
-- Method: `GET`
+**Open URLs** with:
 
-**2. If** — `Contents of URL` **has any value**
-- then **Open URLs** with `Contents of URL`
-- otherwise **Show Notification**: `FrossKey: nothing waiting`
+```
+https://fromarchy.tailf2a03a.ts.net/next
+```
 
-Name it **FrossKey**. That's the whole thing.
+Name it **FrossKey**. One action — the daemon answers with a page that bounces into the
+app (or says nothing is waiting). Then bind it to Back Tap.
+
+If you prefer the JSON-free text variant for scripting, the same endpoint answers
+`text/plain` with the raw `frosskey://` deep link when the request has no HTML `Accept`
+header.
 
 ## Put it where your hand already is
 
