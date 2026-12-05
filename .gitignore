@@ -8,3 +8,8 @@ ios/DerivedData/
 *.ipa
 *.dSYM.zip
 xcuserdata/
+
+# signing material — never commit
+dev/signing/
+*.p12
+*.mobileprovision

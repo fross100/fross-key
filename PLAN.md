@@ -5,6 +5,19 @@ Linux privilege elevation and screen unlock.
 
 Status: **planned** · Scope: v1 · Target machine: `fromarchy` (Arch / Omarchy)
 
+> **Current progress (2026-12-05)**
+>
+> | Milestone | State |
+> |---|---|
+> | M0 logistics | partial — Tailscale HTTPS ✅, CI ✅, netmuxd ✅; **iOS signing blocked** (Apple auth change + free accounts have no portal access, see `docs/M0-FINDINGS.md`) |
+> | M1 protocol + daemon | ✅ done, 16 tests |
+> | M2 PAM module | ✅ done, return codes verified via libpam |
+> | M3 iOS app | code complete and compiling in CI; **not installed or run** |
+> | M4 packaging | systemd unit + PAM test service written, not finalized |
+>
+> Next unblocking step: Apple Developer Program enrolment — `docs/SIGNING.md`.
+
+
 ---
 
 ## 1. Decisions (locked)
