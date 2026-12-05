@@ -1,23 +1,39 @@
 #!/bin/sh
-# Create a lock-screen pre-authorisation whenever the session locks, so the phone
-# can approve before the user reaches the keyboard.
+# FrossKey lock-screen helper.
 #
-# Omarchy's lock is a Quickshell ext-session-lock surface: it does NOT set logind's
-# LockedHint (verified: LockedHint stays "no" while locked). It does emit its own
-# event through the user journal, which is what we follow here.
+#   1. Omarchy's lock emits "omarchy lock <ts> session-locked=true" into the user
+#      journal (it never sets logind's LockedHint) — that creates the pre-approval.
+#   2. When the daemon records an approval for the lock service, the monitor is
+#      woken, because an approval is useless if the screen is asleep.
 #
-#   omarchy lock <ts> session-locked=true    lock
-#   omarchy lock <ts> session-locked=false   unlock
+# Both events are local and free of polling.
 set -u
+
+wake() {
+    command -v hyprctl >/dev/null 2>&1 && hyprctl dispatch dpms on >/dev/null 2>&1
+    return 0
+}
 
 preauth() {
     /usr/local/bin/fross-key preauth --service omarchy-lock-password --ttl 300 \
-        >/dev/null 2>&1 || true
+        >/dev/null 2>&1
+    wake
 }
 
-journalctl --user -f --since now -o cat 2>/dev/null |
-while IFS= read -r line; do
-    case "$line" in
-        *"omarchy lock"*"session-locked=true"*) preauth ;;
-    esac
-done
+# Lock events -> create the pre-approval.
+(
+    journalctl --user -f --since now -o cat 2>/dev/null |
+        while IFS= read -r line; do
+            case "$line" in
+                *"omarchy lock"*"session-locked=true"*) preauth ;;
+            esac
+        done
+) &
+
+# Approval events -> wake the display so the unlock can be seen.
+exec tail -F /var/log/fross-key/audit.log 2>/dev/null |
+    while IFS= read -r line; do
+        case "$line" in
+            *'"event":"approved"'*'"service":"omarchy-lock-password"'*) wake ;;
+        esac
+    done
