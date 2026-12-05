@@ -1,0 +1,26 @@
+[Unit]
+Description=usbmuxd TCP bridge for Sideloadly (127.0.0.1:27015)
+Documentation=https://github.com/fross100/fross-key
+# Sideloadly under Wine speaks usbmux over TCP; usbmuxd only speaks unix sockets.
+After=usbmuxd.service
+Requires=usbmuxd.service
+
+[Service]
+Type=simple
+# Loopback only: the only client is a Wine process on this machine.
+ExecStart=/usr/bin/socat TCP-LISTEN:27015,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/var/run/usbmuxd
+Restart=always
+RestartSec=2s
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target
