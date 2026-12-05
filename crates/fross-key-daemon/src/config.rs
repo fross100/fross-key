@@ -8,6 +8,7 @@ pub struct Config {
     pub base_url: String,
     pub ttl_secs: u64,
     pub disabled: PathBuf,
+    pub audit: PathBuf,
 }
 
 impl Config {
@@ -28,6 +29,7 @@ impl Config {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(60),
             disabled: env_path("FROSS_KEY_DISABLED", "/etc/fross-key/disabled"),
+            audit: env_path("FROSS_KEY_AUDIT", "/var/log/fross-key/audit.log"),
         }
         .with_dev_defaults(&data)
     }
@@ -45,6 +47,9 @@ impl Config {
         }
         if std::env::var_os("FROSS_KEY_DISABLED").is_none() {
             self.disabled = data.join("fross-key/dev/disabled");
+        }
+        if std::env::var_os("FROSS_KEY_AUDIT").is_none() {
+            self.audit = data.join("fross-key/dev/audit.log");
         }
         self
     }

@@ -24,6 +24,8 @@ fn main() {
         Some("disable") => panic_switch(true),
         Some("enable") => panic_switch(false),
         Some("enroll") => enroll(&args[1..]),
+        Some("log") => audit_log(&args[1..]),
+        Some("doctor") => doctor(),
         Some("--version") | Some("-V") => {
             println!("fross-key {}", env!("CARGO_PKG_VERSION"));
             0
@@ -52,7 +54,9 @@ fn usage() {
          \x20 pending                 list pending requests\n\
          \x20 enroll <hex> [--id]    enroll a device public key\n\
          \x20 disable                 panic switch: PAM falls back to password\n\
-         \x20 enable                  undo the panic switch\n\n\
+         \x20 enable                  undo the panic switch\n\
+         \x20 log [n]                 recent audit entries (default 20)\n\
+         \x20 doctor                  check daemon, tailnet, devices, audit\n\n\
          Env: FROSS_KEY_SOCKET, FROSS_KEY_BASE_URL, FROSS_KEY_DEVICES\n",
         env!("CARGO_PKG_VERSION")
     );
@@ -501,6 +505,209 @@ fn panic_switch(disable: bool) -> i32 {
             }
         }
     }
+}
+
+fn audit_path() -> PathBuf {
+    std::env::var("FROSS_KEY_AUDIT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            if is_root() {
+                PathBuf::from("/var/log/fross-key/audit.log")
+            } else {
+                dev_root().join("audit.log")
+            }
+        })
+}
+
+fn audit_log(args: &[String]) -> i32 {
+    let limit: usize = args.first().and_then(|v| v.parse().ok()).unwrap_or(20);
+    let path = audit_path();
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        eprintln!("no audit log at {}", path.display());
+        return 1;
+    };
+    let lines: Vec<&str> = content.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        println!("audit log is empty");
+        return 0;
+    }
+    for line in lines.iter().rev().take(limit).rev() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            println!("{line}");
+            continue;
+        };
+        let ts = value
+            .get("ts")
+            .and_then(Value::as_u64)
+            .map(fmt_time)
+            .unwrap_or_else(|| "-".into());
+        let field = |k: &str| {
+            value
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let event = field("event");
+        let service = field("service");
+        let user = field("user");
+        let device = field("device_id");
+        let elapsed = field("elapsed_ms");
+        let token = field("token");
+
+        let mut extra = String::new();
+        if !device.is_empty() {
+            extra.push_str(&format!(" device={device}"));
+        }
+        if !elapsed.is_empty() {
+            extra.push_str(&format!(" {elapsed}ms"));
+        }
+        println!("{ts}  {event:<8} {service:<20} {user:<12} token={token}{extra}");
+    }
+    0
+}
+
+fn doctor() -> i32 {
+    let mut problems = 0;
+    let check = |ok: bool, label: &str, detail: String, problems: &mut i32| {
+        if ok {
+            println!("  ok    {label:<10} {detail}");
+        } else {
+            println!("  warn  {label:<10} {detail}");
+            *problems += 1;
+        }
+    };
+
+    println!("fross-key {}", env!("CARGO_PKG_VERSION"));
+
+    let socket = socket_path();
+    check(
+        socket.exists(),
+        "socket",
+        socket.display().to_string(),
+        &mut problems,
+    );
+
+    match http(
+        "GET",
+        &format!("{}/healthz", base_url().trim_end_matches('/')),
+        None,
+    ) {
+        Ok((200, body)) => {
+            let devices = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| v.get("devices").and_then(Value::as_u64))
+                .unwrap_or(0);
+            check(
+                true,
+                "daemon",
+                format!("healthy, {devices} enrolled"),
+                &mut problems,
+            );
+            check(
+                devices > 0,
+                "devices",
+                format!("{devices} enrolled"),
+                &mut problems,
+            );
+        }
+        Ok((code, _)) => check(false, "daemon", format!("returned {code}"), &mut problems),
+        Err(_) => check(
+            false,
+            "daemon",
+            format!("unreachable at {}", base_url()),
+            &mut problems,
+        ),
+    }
+
+    let disabled = disabled_path();
+    check(
+        !disabled.exists(),
+        "panic",
+        if disabled.exists() {
+            "disabled (password only)".into()
+        } else {
+            "active".into()
+        },
+        &mut problems,
+    );
+
+    match std::process::Command::new("tailscale")
+        .args(["status", "--json"])
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            let json: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+            let dns = json
+                .get("Self")
+                .and_then(|s| s.get("DNSName"))
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .trim_end_matches('.')
+                .to_string();
+            check(true, "tailscale", dns, &mut problems);
+
+            let serve = std::process::Command::new("tailscale")
+                .args(["serve", "status"])
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                .unwrap_or_default();
+            check(
+                serve.contains("https://"),
+                "serve",
+                if serve.contains("https://") {
+                    "configured".into()
+                } else {
+                    "no serve config (tailscale serve --bg 8722)".into()
+                },
+                &mut problems,
+            );
+        }
+        _ => check(false, "tailscale", "not available".into(), &mut problems),
+    }
+
+    let audit = audit_path();
+    check(
+        audit.exists(),
+        "audit",
+        format!("{}", audit.display()),
+        &mut problems,
+    );
+
+    if problems == 0 {
+        println!("all checks passed");
+        0
+    } else {
+        println!("{problems} check(s) need attention");
+        1
+    }
+}
+
+/// Unix seconds to `YYYY-MM-DD HH:MM:SSZ`, no dependencies.
+fn fmt_time(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (y, mo, d) = civil_from_days(days);
+    format!(
+        "{y:04}-{mo:02}-{d:02} {:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 // ---------------------------------------------------------------- helpers

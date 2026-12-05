@@ -2,24 +2,24 @@
 //!
 //! Listens on two surfaces:
 //!   1. a unix socket for the PAM module (root only, never network I/O in-process)
-//!   2. plain HTTP on 127.0.0.1, fronted by `tailscale serve` (or by the LAN
-//!      listener once M2 adds it)
+//!   2. plain HTTP on 127.0.0.1, fronted by `tailscale serve`
 //!
 //! The security boundary is the device signature over a single-use token and
 //! nonce. The network only carries the request.
-
-mod config;
-mod http;
-mod ipc;
-mod store;
 
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use fross_key_daemon::audit::Audit;
+use fross_key_daemon::config::Config;
+use fross_key_daemon::store::Store;
+use fross_key_daemon::{http, ipc};
+
 fn main() {
-    let cfg = Arc::new(config::Config::from_env());
-    let store = Arc::new(store::Store::new());
+    let cfg = Arc::new(Config::from_env());
+    let store = Arc::new(Store::new());
+    let audit = Arc::new(Audit::new(cfg.audit.clone()));
 
     {
         let cfg = Arc::clone(&cfg);
@@ -41,7 +41,7 @@ fn main() {
         });
     }
 
-    if let Err(e) = ipc::serve(Arc::clone(&cfg), store) {
+    if let Err(e) = ipc::serve(Arc::clone(&cfg), store, audit) {
         eprintln!("fross-keyd: ipc server failed: {e}");
         std::process::exit(1);
     }

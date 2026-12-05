@@ -15,14 +15,19 @@ iOS app exists, because every prompt would otherwise wait for the timeout and fa
 back to a password.
 
 ```
-daemon   in-memory token store, atomic single-use transitions, unix socket + HTTP
+daemon   token store, atomic single-use transitions, unix socket + HTTP,
+         browser approval page, JSON-lines audit trail
 proto    canonical signed request line, 8 tests
 keys     ECDSA P-256 sign/verify, 3 tests
-cli      ask / approve / deny / dev-key / status / pending / disable / enable
+cli      ask / approve / deny / dev-key / enroll / status / pending / log / doctor
+          / disable / enable
 pam      working module, verified return codes; installed but only referenced by
          test services (/etc/pam.d/fross-key-test, /etc/pam.d/fross-key-only)
-ios      hello-world, signing blocked (see docs/M0-FINDINGS.md)
+ios      approval UI + Secure Enclave signing; compiles in CI, not installable
+         until Apple Program enrolment (see docs/M0-FINDINGS.md)
 ```
+
+Tests: 22 (16 unit + 6 HTTP integration).
 
 ### PAM return codes verified
 

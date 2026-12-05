@@ -147,6 +147,7 @@ version = "0.1.0"
 dependencies = [
  "fross-key-keys",
  "fross-key-proto",
+ "p256",
  "rand_core",
  "serde",
  "serde_json",

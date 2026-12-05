@@ -7,9 +7,22 @@ use serde_json::json;
 use crate::config::Config;
 use crate::store::Store;
 
+/// (status, content type, body)
+type Reply = (&'static str, &'static str, String);
+
 pub fn serve(cfg: Arc<Config>, store: Arc<Store>) -> std::io::Result<()> {
     let listener = TcpListener::bind(&cfg.bind)?;
-    eprintln!("fross-keyd: http on http://{}", cfg.bind);
+    serve_on(listener, cfg, store)
+}
+
+/// Serve on an already-bound listener. Split out so integration tests can bind
+/// port 0 and learn the real port.
+pub fn serve_on(listener: TcpListener, cfg: Arc<Config>, store: Arc<Store>) -> std::io::Result<()> {
+    let addr = listener
+        .local_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_else(|_| "?".into());
+    eprintln!("fross-keyd: http on http://{addr}");
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let cfg = Arc::clone(&cfg);
@@ -36,6 +49,7 @@ fn handle(mut stream: TcpStream, cfg: &Config, store: &Store) -> std::io::Result
     let path = parts.next().unwrap_or("/").to_string();
 
     let mut content_length = 0usize;
+    let mut wants_html = false;
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 || line == "\r\n" {
@@ -44,6 +58,8 @@ fn handle(mut stream: TcpStream, cfg: &Config, store: &Store) -> std::io::Result
         let lower = line.to_ascii_lowercase();
         if let Some(v) = lower.strip_prefix("content-length:") {
             content_length = v.trim().parse().unwrap_or(0);
+        } else if lower.starts_with("accept:") && lower.contains("text/html") {
+            wants_html = true;
         }
     }
     let mut body = vec![0u8; content_length.min(64 * 1024)];
@@ -51,11 +67,10 @@ fn handle(mut stream: TcpStream, cfg: &Config, store: &Store) -> std::io::Result
         reader.read_exact(&mut body)?;
     }
 
-    let (status, payload) = route(&method, &path, &body, cfg, store);
-    let json = payload.to_string();
+    let (status, content_type, payload) = route(&method, &path, wants_html, &body, cfg, store);
     let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
-        json.len()
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
     );
     stream.write_all(response.as_bytes())?;
     stream.flush()
@@ -64,12 +79,15 @@ fn handle(mut stream: TcpStream, cfg: &Config, store: &Store) -> std::io::Result
 fn route(
     method: &str,
     path: &str,
+    wants_html: bool,
     body: &[u8],
     cfg: &Config,
     store: &Store,
-) -> (&'static str, serde_json::Value) {
+) -> Reply {
     match (method, path) {
-        ("GET", "/healthz") => ("200 OK", json!({"ok": true, "devices": device_count(cfg)})),
+        ("GET", "/healthz") => {
+            json_reply("200 OK", json!({"ok": true, "devices": device_count(cfg)}))
+        }
         ("GET", "/pending") => {
             let items: Vec<_> = store
                 .tokens()
@@ -78,45 +96,71 @@ fn route(
                 .filter(|s| s.status == "pending")
                 .map(snapshot_json)
                 .collect();
-            ("200 OK", json!({"pending": items}))
+            json_reply("200 OK", json!({"pending": items}))
         }
         ("GET", p) if p.starts_with("/req/") => match store.snapshot(&p[5..]) {
-            Some(s) => ("200 OK", snapshot_json(s)),
-            None => (
+            Some(snapshot) if wants_html => (
+                "200 OK",
+                "text/html; charset=utf-8",
+                approval_page(&snapshot, cfg),
+            ),
+            Some(snapshot) => json_reply("200 OK", snapshot_json(snapshot)),
+            None if wants_html => (
+                "404 Not Found",
+                "text/html; charset=utf-8",
+                page(
+                    "Unknown request",
+                    "This approval link has expired or was already used.",
+                ),
+            ),
+            None => json_reply(
                 "404 Not Found",
                 json!({"error": "unknown or expired token"}),
             ),
         },
         ("POST", p) if p.starts_with("/req/") && p.ends_with("/deny") => {
             let token = &p[5..p.len() - 5];
+            if store
+                .snapshot(token)
+                .map(|s| s.status == "expired")
+                .unwrap_or(true)
+            {
+                return json_reply(
+                    "404 Not Found",
+                    json!({"error": "unknown or expired token"}),
+                );
+            }
             if store.deny(token) {
-                ("200 OK", json!({"status": "denied"}))
+                json_reply("200 OK", json!({"status": "denied"}))
             } else {
-                ("409 Conflict", json!({"error": "not pending"}))
+                json_reply("409 Conflict", json!({"error": "not pending"}))
             }
         }
         ("POST", p) if p.starts_with("/req/") => approve(&p[5..], body, cfg, store),
-        _ => ("404 Not Found", json!({"error": "no such route"})),
+        _ => json_reply("404 Not Found", json!({"error": "no such route"})),
     }
 }
 
-fn approve(
-    token: &str,
-    body: &[u8],
-    cfg: &Config,
-    store: &Store,
-) -> (&'static str, serde_json::Value) {
+fn approve(token: &str, body: &[u8], cfg: &Config, store: &Store) -> Reply {
     let Some(snapshot) = store.snapshot(token) else {
-        return (
+        return json_reply(
             "404 Not Found",
             json!({"error": "unknown or expired token"}),
         );
     };
+    // An expired token is indistinguishable from an unknown one: no oracle that
+    // the request ever existed.
+    if snapshot.status == "expired" {
+        return json_reply(
+            "404 Not Found",
+            json!({"error": "unknown or expired token"}),
+        );
+    }
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(body) else {
-        return ("400 Bad Request", json!({"error": "malformed json"}));
+        return json_reply("400 Bad Request", json!({"error": "malformed json"}));
     };
     let Some(sig) = payload.get("signature").and_then(|v| v.as_str()) else {
-        return ("400 Bad Request", json!({"error": "missing signature"}));
+        return json_reply("400 Bad Request", json!({"error": "missing signature"}));
     };
 
     // Verify against the canonical line stored at creation time — never re-encode
@@ -125,7 +169,7 @@ fn approve(
         Ok(d) => d,
         Err(e) => {
             eprintln!("fross-keyd: cannot load devices: {e}");
-            return (
+            return json_reply(
                 "500 Internal Server Error",
                 json!({"error": "device store unreadable"}),
             );
@@ -135,22 +179,22 @@ fn approve(
     match fross_key_keys::verify_any(&devices, snapshot.signing.as_bytes(), sig) {
         Ok(Some(device_id)) => {
             if store.approve(token, &device_id) {
-                (
+                json_reply(
                     "200 OK",
                     json!({"status": "approved", "device_id": device_id}),
                 )
             } else {
-                (
+                json_reply(
                     "409 Conflict",
                     json!({"error": "already decided or expired"}),
                 )
             }
         }
-        Ok(None) => (
+        Ok(None) => json_reply(
             "403 Forbidden",
             json!({"error": "signature does not match any enrolled device"}),
         ),
-        Err(e) => ("400 Bad Request", json!({"error": e.to_string()})),
+        Err(e) => json_reply("400 Bad Request", json!({"error": e.to_string()})),
     }
 }
 
@@ -169,8 +213,103 @@ fn snapshot_json(s: crate::store::Snapshot) -> serde_json::Value {
     })
 }
 
+fn json_reply(status: &'static str, value: serde_json::Value) -> Reply {
+    (status, "application/json", value.to_string())
+}
+
 fn device_count(cfg: &Config) -> usize {
     fross_key_keys::load_devices(&cfg.devices)
         .map(|d| d.len())
         .unwrap_or(0)
+}
+
+// ------------------------------------------------------------------ html
+
+fn approval_page(snapshot: &crate::store::Snapshot, cfg: &Config) -> String {
+    let base = cfg.base_url.trim_end_matches('/');
+    let https_url = format!("{base}/req/{}", snapshot.token);
+    let deep_link = format!("frosskey://approve?url={}", percent_encode(&https_url));
+
+    let body = format!(
+        "<p class=\"cmd\">{cmd}</p>
+         <dl>
+           <dt>service</dt><dd>{service}</dd>
+           <dt>user</dt><dd>{user}</dd>
+           <dt>host</dt><dd>{host}</dd>
+           <dt>tty</dt><dd>{tty}</dd>
+           <dt>status</dt><dd>{status}</dd>
+         </dl>
+         <p><a class=\"btn\" href=\"{deep_link}\">Open FrossKey</a></p>
+         <p class=\"hint\">If the app is not installed, copy this link into it:<br><code>{https_url}</code></p>
+         <p class=\"hint\">Requests expire {expires}.</p>",
+        cmd = escape(&snapshot.cmd_text),
+        service = escape(&snapshot.service),
+        user = escape(&snapshot.user),
+        host = escape(&snapshot.host),
+        tty = escape(&snapshot.tty),
+        status = escape(snapshot.status),
+        deep_link = escape_attr(&deep_link),
+        https_url = escape(&https_url),
+        expires = expires_in(snapshot.expires),
+    );
+    page(&format!("{} on {}", snapshot.service, snapshot.host), &body)
+}
+
+fn page(title: &str, body: &str) -> String {
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">
+<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">
+<title>{title}</title>
+<style>
+:root{{color-scheme:light dark}}
+body{{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:34rem;margin:0 auto;padding:2rem 1.25rem}}
+h1{{font-size:1.35rem;margin:0 0 1rem}}
+.cmd{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:1.1rem;background:#8883;padding:.75rem;border-radius:.6rem;overflow-wrap:anywhere}}
+dl{{display:grid;grid-template-columns:auto 1fr;gap:.25rem .75rem;margin:1rem 0}}
+dt{{color:#888}}
+dd{{margin:0;font-family:ui-monospace,monospace}}
+.btn{{display:inline-block;background:#0a7;color:#fff;text-decoration:none;padding:.75rem 1.25rem;border-radius:.6rem;font-weight:600}}
+.hint{{color:#888;font-size:.9rem}}
+code{{overflow-wrap:anywhere}}
+</style></head><body><h1>{title}</h1>{body}</body></html>",
+        title = escape(title),
+        body = body
+    )
+}
+
+fn expires_in(expires: u64) -> String {
+    let now = crate::store::now();
+    if expires <= now {
+        "already".to_string()
+    } else {
+        format!("in {}s", expires - now)
+    }
+}
+
+fn escape(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn escape_attr(input: &str) -> String {
+    escape(input)
+}
+
+/// Percent-encode everything outside the unreserved set, so the nested URL
+/// survives as a query parameter.
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }

@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fross_key_proto::Request;
 use rand_core::{OsRng, RngCore};
@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use crate::audit::Audit;
 use crate::config::Config;
 use crate::store::{Outcome, Store, now};
 
@@ -27,7 +28,7 @@ struct Ask {
     timeout_ms: Option<u64>,
 }
 
-pub fn serve(cfg: Arc<Config>, store: Arc<Store>) -> io::Result<()> {
+pub fn serve(cfg: Arc<Config>, store: Arc<Store>, audit: Arc<Audit>) -> io::Result<()> {
     if let Some(dir) = cfg.socket.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -45,8 +46,9 @@ pub fn serve(cfg: Arc<Config>, store: Arc<Store>) -> io::Result<()> {
         let Ok(stream) = stream else { continue };
         let cfg = Arc::clone(&cfg);
         let store = Arc::clone(&store);
+        let audit = Arc::clone(&audit);
         std::thread::spawn(move || {
-            if let Err(e) = handle(stream, &cfg, &store) {
+            if let Err(e) = handle(stream, &cfg, &store, &audit) {
                 eprintln!("fross-keyd: ipc handler error: {e}");
             }
         });
@@ -54,7 +56,7 @@ pub fn serve(cfg: Arc<Config>, store: Arc<Store>) -> io::Result<()> {
     Ok(())
 }
 
-fn handle(stream: UnixStream, cfg: &Config, store: &Store) -> io::Result<()> {
+fn handle(stream: UnixStream, cfg: &Config, store: &Store, audit: &Audit) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
@@ -92,6 +94,13 @@ fn handle(stream: UnixStream, cfg: &Config, store: &Store) -> io::Result<()> {
         expires,
     };
 
+    let labels = (
+        request.service.clone(),
+        request.user.clone(),
+        request.host.clone(),
+        fross_key_keys::to_hex(&digest),
+    );
+
     let (token, _signing) = match store.create(request, ask.cmd.clone()) {
         Ok(v) => v,
         Err(e) => {
@@ -99,6 +108,17 @@ fn handle(stream: UnixStream, cfg: &Config, store: &Store) -> io::Result<()> {
             return writer.flush();
         }
     };
+
+    audit.record(
+        "request",
+        &token,
+        &[
+            ("service", &labels.0),
+            ("user", &labels.1),
+            ("host", &labels.2),
+            ("cmd_digest", &labels.3),
+        ],
+    );
 
     let url = format!("{}/req/{}", cfg.base_url.trim_end_matches('/'), token);
     writeln!(
@@ -108,6 +128,7 @@ fn handle(stream: UnixStream, cfg: &Config, store: &Store) -> io::Result<()> {
     )?;
     writer.flush()?;
 
+    let started = Instant::now();
     let timeout = Duration::from_millis(ask.timeout_ms.unwrap_or(8000).clamp(500, 30_000));
     let (status, device_id) = match store.wait(&token, timeout) {
         Outcome::Approved(id) => ("approved", Some(id)),
@@ -116,6 +137,19 @@ fn handle(stream: UnixStream, cfg: &Config, store: &Store) -> io::Result<()> {
         Outcome::Timeout => ("timeout", None),
         Outcome::Unknown => ("unknown", None),
     };
+
+    let elapsed = started.elapsed().as_millis().to_string();
+    let device = device_id.clone().unwrap_or_default();
+    audit.record(
+        status,
+        &token,
+        &[
+            ("service", &labels.0),
+            ("user", &labels.1),
+            ("device_id", &device),
+            ("elapsed_ms", &elapsed),
+        ],
+    );
 
     writeln!(
         writer,

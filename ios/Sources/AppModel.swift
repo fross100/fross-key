@@ -26,6 +26,19 @@ final class AppModel {
     }
 
     func open(_ url: URL) {
+        // frosskey://approve?url=<percent-encoded https url> — hand off to the
+        // https form so both entry points share one parser.
+        if url.scheme == "frosskey" {
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            if let inner = components?.queryItems?.first(where: { $0.name == "url" })?.value,
+               let nested = URL(string: inner) {
+                open(nested)
+            } else {
+                errorMessage = "That FrossKey link carries no approval URL."
+            }
+            return
+        }
+
         guard let target = ApprovalTarget(url: url) else {
             errorMessage = "That link is not a FrossKey approval URL."
             return

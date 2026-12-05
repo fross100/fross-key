@@ -32,12 +32,48 @@ atomic (compare-and-swap), so a duplicated POST cannot be approved twice.
 ## Endpoints (M1)
 
 ```
-GET  /req/<token>          request details for display
-POST /req/<token>          { device_id, signature } -> approve
-POST /req/<token>/deny     { device_id, signature } -> deny
+GET  /healthz             { ok, devices }
+GET  /pending             pending requests
+GET  /req/<token>         request details (JSON, or HTML when Accept: text/html)
+POST /req/<token>         { signature } -> approve
+POST /req/<token>/deny    {} -> deny
 ```
 
 Base URL is carried in the PAM prompt itself, so the phone performs no discovery:
 
 - primary: `https://fromarchy.tailf2a03a.ts.net` (cert terminated by `tailscaled`)
 - fallback: `https://<lan-ip>:8723` (self-signed, fingerprint pinned at pairing)
+
+## Content negotiation
+
+`GET /req/<token>` answers two clients:
+
+| `Accept` | Response |
+|---|---|
+| contains `text/html` | approval page for a browser, with an `frosskey://approve?url=…` button |
+| anything else | JSON (`*/*` and `application/json` both get JSON) |
+
+The HTML page is what makes the printed `https://…/req/<token>` useful on a phone
+that does not have the app yet: it shows the command and offers the deep link.
+
+## Errors
+
+| Status | Meaning |
+|---|---|
+| `404` | unknown **or expired** token — deliberately indistinguishable |
+| `409` | already decided (single use) |
+| `403` | signature does not match any enrolled device |
+| `400` | malformed JSON or malformed signature encoding |
+
+## Audit trail
+
+`fross-key log` reads a JSON-lines file (`/var/log/fross-key/audit.log` by default):
+
+```json
+{"ts":1796490988,"event":"request","token":"1c7f43a422db5612","service":"sudo","user":"fross","host":"fromarchy","cmd_digest":"0b4701…"}
+{"ts":1796490988,"event":"approved","token":"1c7f43a422db5612","service":"sudo","user":"fross","device_id":"dev","elapsed_ms":"503"}
+```
+
+Two deliberate omissions: the **command text** is never logged (only its SHA-256,
+because commands carry secrets), and the token is logged as a **truncated hash** so
+a log reader cannot replay it.
