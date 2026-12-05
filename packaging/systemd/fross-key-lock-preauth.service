@@ -1,0 +1,14 @@
+[Unit]
+Description=FrossKey lock-screen pre-authorisation
+Documentation=https://github.com/fross100/fross-key
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/fross-key-lock-preauth
+Restart=always
+RestartSec=3s
+
+[Install]
+WantedBy=graphical-session.target

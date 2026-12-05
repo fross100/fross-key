@@ -218,8 +218,56 @@ fn route(
                 json_reply("409 Conflict", json!({"error": "not pending"}))
             }
         }
+        ("POST", "/preauth") => preauth(body, cfg, store),
         ("POST", p) if p.starts_with("/req/") => approve(&p[5..], body, cfg, store, audit),
         _ => json_reply("404 Not Found", json!({"error": "no such route"})),
+    }
+}
+
+/// Create an approval that exists before it is needed (lock screen).
+fn preauth(body: &[u8], cfg: &Config, store: &Store) -> Reply {
+    let Ok(payload) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return json_reply("400 Bad Request", json!({"error": "malformed json"}));
+    };
+    let service = payload
+        .get("service")
+        .and_then(|v| v.as_str())
+        .unwrap_or("omarchy-lock-password");
+    let user = match payload.get("user").and_then(|v| v.as_str()) {
+        Some(u) => u,
+        None => return json_reply("400 Bad Request", json!({"error": "missing user"})),
+    };
+    let ttl = payload
+        .get("ttl")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(300)
+        .clamp(30, 900);
+
+    let issued = crate::store::now();
+    let mut nonce = [0u8; 32];
+    use rand_core::RngCore;
+    rand_core::OsRng.fill_bytes(&mut nonce);
+    let request = fross_key_proto::Request {
+        service: service.to_string(),
+        user: user.to_string(),
+        tty: "-".into(),
+        host: "preauth".into(),
+        cmd_digest: [0u8; 32],
+        nonce,
+        issued,
+        expires: issued + ttl,
+    };
+
+    match store.create_preauth(request, "unlock".into()) {
+        Ok((token, _signing)) => {
+            let code = store
+                .snapshot(&token)
+                .map(|s| s.code)
+                .unwrap_or_else(|| token.clone());
+            let url = format!("{}/r/{}", cfg.base_url.trim_end_matches('/'), code);
+            json_reply("200 OK", json!({"token": token, "code": code, "url": url}))
+        }
+        Err(e) => json_reply("400 Bad Request", json!({"error": e.to_string()})),
     }
 }
 

@@ -23,9 +23,14 @@ struct Ask {
     tty: Option<String>,
     #[serde(default)]
     host: Option<String>,
+    /// Empty for control actions such as `check_preauth`.
+    #[serde(default)]
     cmd: String,
     #[serde(default)]
     timeout_ms: Option<u64>,
+    /// `check_preauth` asks whether an approved unlock is already waiting.
+    #[serde(default)]
+    action: Option<String>,
 }
 
 pub fn serve(cfg: Arc<Config>, store: Arc<Store>, audit: Arc<Audit>) -> io::Result<()> {
@@ -70,6 +75,16 @@ fn handle(stream: UnixStream, cfg: &Config, store: &Store, audit: &Audit) -> io:
             return Ok(());
         }
     };
+
+    if ask.action.as_deref() == Some("check_preauth") {
+        let approved = store.take_preauth(&ask.service, &ask.user);
+        writeln!(
+            writer,
+            "{}",
+            json!({"status": if approved { "approved" } else { "none" }})
+        )?;
+        return writer.flush();
+    }
 
     if cfg.disabled.exists() {
         writeln!(writer, "{}", json!({"error": "disabled"}))?;

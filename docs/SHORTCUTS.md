@@ -65,3 +65,17 @@ header.
 A shortcut runs in the Shortcuts process. It has no access to your Secure Enclave key
 (that is the point), so it cannot sign. The signature must happen inside FrossKey,
 behind Face ID. Shortcuts gets you *to* the prompt in one gesture; it cannot replace it.
+
+## Lock screen (pre-auth)
+
+The lock screen cannot show a URL and PAM blocks serially, so it uses a different
+model: the approval is created **when the session locks**, before you need it.
+
+- `fross-key preauth --service omarchy-lock-password --ttl 300` creates it
+- `packaging/lock-preauth.sh` runs that automatically on every lock (user service)
+- `/etc/pam.d/omarchy-lock-password` uses `pam_fross_key.so preauth_only`, which
+  never creates a request and never blocks — it only consumes an approval that is
+  already waiting, otherwise the password prompt appears instantly
+
+Flow: lock → request exists → approve on the phone whenever → touch the keyboard →
+unlocked, no password.

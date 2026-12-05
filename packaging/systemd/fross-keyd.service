@@ -22,6 +22,10 @@ Environment=FROSS_KEY_TTL=60
 RuntimeDirectory=fross-key
 RuntimeDirectoryMode=0750
 StateDirectory=fross-key
+# ProtectSystem=strict makes /var read-only; this both creates the directory and
+# adds it to ReadWritePaths, so the audit trail can actually be appended.
+LogsDirectory=fross-key
+LogsDirectoryMode=0750
 ConfigurationDirectory=fross-key
 
 NoNewPrivileges=yes

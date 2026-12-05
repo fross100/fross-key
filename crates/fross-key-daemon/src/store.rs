@@ -24,6 +24,8 @@ pub struct Snapshot {
     pub token: String,
     /// Short, typeable alias for the same request (`/r/<code>`).
     pub code: String,
+    /// True for an approval created in advance (lock screen), consumable once.
+    pub preauth: bool,
     pub service: String,
     pub user: String,
     pub tty: String,
@@ -48,6 +50,8 @@ struct Record {
     snapshot: Snapshot,
     state: State,
     device_id: Option<String>,
+    /// Pre-authorisations are one-shot: consumed by the first unlock that asks.
+    consumed: bool,
 }
 
 pub struct Store {
@@ -65,6 +69,24 @@ impl Store {
 
     /// Create a pending request and return `(token, canonical_signing_line)`.
     pub fn create(&self, req: Request, cmd_text: String) -> Result<(String, String), ProtoError> {
+        self.create_inner(req, cmd_text, false)
+    }
+
+    /// Same, but marked as a pre-authorisation for a service (see `take_preauth`).
+    pub fn create_preauth(
+        &self,
+        req: Request,
+        cmd_text: String,
+    ) -> Result<(String, String), ProtoError> {
+        self.create_inner(req, cmd_text, true)
+    }
+
+    fn create_inner(
+        &self,
+        req: Request,
+        cmd_text: String,
+        preauth: bool,
+    ) -> Result<(String, String), ProtoError> {
         let signing = req.encode()?;
         let mut bytes = [0u8; 16];
         OsRng.fill_bytes(&mut bytes);
@@ -75,6 +97,7 @@ impl Store {
         let snapshot = Snapshot {
             token: token.clone(),
             code,
+            preauth,
             service: req.service,
             user: req.user,
             tty: req.tty,
@@ -92,6 +115,7 @@ impl Store {
                 snapshot: snapshot.clone(),
                 state: State::Pending,
                 device_id: None,
+                consumed: false,
             },
         );
         Ok((token, snapshot.signing))
@@ -211,6 +235,27 @@ impl Store {
         }
     }
 
+    /// Consume an approved pre-authorisation for `service` + `user`.
+    /// Single use: the first caller wins, later ones get `false`.
+    pub fn take_preauth(&self, service: &str, user: &str) -> bool {
+        let mut map = self.inner.lock().unwrap();
+        let now = now();
+        for record in map.values_mut() {
+            if record.snapshot.preauth
+                && !record.consumed
+                && record.state == State::Approved
+                && now < record.snapshot.expires
+                && record.snapshot.service == service
+                && record.snapshot.user == user
+            {
+                record.consumed = true;
+                record.snapshot.status = "consumed";
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn tokens(&self) -> Vec<String> {
         let map = self.inner.lock().unwrap();
         let mut v: Vec<String> = map.keys().cloned().collect();
@@ -291,6 +336,26 @@ mod tests {
         assert_eq!(
             store.wait(&token, Duration::from_millis(150)),
             Outcome::Timeout
+        );
+    }
+
+    #[test]
+    fn preauth_is_single_use_and_service_bound() {
+        let store = Store::new();
+        let mut r = req(now() + 60);
+        r.service = "omarchy-lock-password".into();
+        let (token, _) = store.create_preauth(r, "unlock".into()).unwrap();
+
+        // not approved yet
+        assert!(!store.take_preauth("omarchy-lock-password", "fross"));
+        // wrong service must not match
+        assert!(store.approve(&token, "dev"));
+        assert!(!store.take_preauth("sudo", "fross"));
+
+        assert!(store.take_preauth("omarchy-lock-password", "fross"));
+        assert!(
+            !store.take_preauth("omarchy-lock-password", "fross"),
+            "a preauth is consumed once"
         );
     }
 

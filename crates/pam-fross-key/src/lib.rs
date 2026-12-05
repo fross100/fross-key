@@ -35,6 +35,9 @@ struct Args {
     timeout_ms: u64,
     disabled: PathBuf,
     devices: PathBuf,
+    /// Lock screens: only accept an existing pre-approval, never create a request
+    /// and never block. Keeps password unlock instant.
+    preauth_only: bool,
 }
 
 impl Args {
@@ -44,6 +47,7 @@ impl Args {
             timeout_ms: DEFAULT_TIMEOUT_MS,
             disabled: PathBuf::from(DEFAULT_DISABLED),
             devices: PathBuf::from(DEFAULT_DEVICES),
+            preauth_only: false,
         }
     }
 }
@@ -75,6 +79,8 @@ unsafe fn parse_args(argc: c_int, argv: *mut *const c_char) -> Args {
             args.disabled = PathBuf::from(v);
         } else if let Some(v) = text.strip_prefix("devices=").filter(|v| !v.is_empty()) {
             args.devices = PathBuf::from(v);
+        } else if text == "preauth_only" {
+            args.preauth_only = true;
         }
     }
     args
@@ -132,6 +138,39 @@ fn command_description(service: &str) -> String {
     }
 }
 
+/// Ask the daemon whether an approved pre-authorisation exists, consuming it.
+fn preauth_approved(socket: &std::path::Path, service: &str, user: &str) -> bool {
+    let Ok(stream) = UnixStream::connect(socket) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
+    let Ok(mut writer) = stream.try_clone() else {
+        return false;
+    };
+    let payload = serde_json::json!({
+        "action": "check_preauth",
+        "service": service,
+        "user": user,
+    });
+    if writeln!(writer, "{payload}").is_err() {
+        return false;
+    }
+
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(&line)
+        .ok()
+        .and_then(|v| {
+            v.get("status")
+                .and_then(|s| s.as_str())
+                .map(|s| s == "approved")
+        })
+        .unwrap_or(false)
+}
+
 /// # Safety
 /// `pamh` must be a valid PAM handle.
 unsafe fn show(pamh: PamHandle, text: &str) {
@@ -187,6 +226,16 @@ pub unsafe extern "C" fn pam_sm_authenticate(
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| "localhost".into());
+
+    // A pre-authorisation (created when the screen locked) makes the unlock
+    // instant: no request, no waiting, no invisible prompt.
+    if preauth_approved(&args.socket, &service, &username) {
+        return PAM_SUCCESS;
+    }
+    if args.preauth_only {
+        // No approval waiting: let the password through immediately.
+        return PAM_AUTHINFO_UNAVAIL;
+    }
 
     let cmd = command_description(&service);
     let payload = serde_json::json!({

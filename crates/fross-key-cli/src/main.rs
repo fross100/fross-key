@@ -24,6 +24,7 @@ fn main() {
         Some("disable") => panic_switch(true),
         Some("enable") => panic_switch(false),
         Some("enroll") => enroll(&args[1..]),
+        Some("preauth") => preauth(&args[1..]),
         Some("log") => audit_log(&args[1..]),
         Some("doctor") => doctor(),
         Some("--version") | Some("-V") => {
@@ -53,6 +54,7 @@ fn usage() {
          \x20 status                  daemon health and enrolled device count\n\
          \x20 pending                 list pending requests\n\
          \x20 enroll <hex> [--id]    enroll a device public key\n\
+         \x20 preauth [--service S]  pre-approve the next unlock of a service\n\
          \x20 disable                 panic switch: PAM falls back to password\n\
          \x20 enable                  undo the panic switch\n\
          \x20 log [n]                 recent audit entries (default 20)\n\
@@ -503,6 +505,60 @@ fn panic_switch(disable: bool) -> i32 {
                 eprintln!("cannot remove {}: {e}", path.display());
                 1
             }
+        }
+    }
+}
+
+fn preauth(args: &[String]) -> i32 {
+    let mut service = "omarchy-lock-password".to_string();
+    let mut ttl = 300u64;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--service" | "-s" => {
+                if let Some(v) = args.get(i + 1) {
+                    service = v.clone();
+                }
+                i += 2;
+            }
+            "--ttl" | "-t" => {
+                if let Some(v) = args.get(i + 1).and_then(|v| v.parse().ok()) {
+                    ttl = v;
+                }
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+
+    let payload = serde_json::json!({
+        "service": service,
+        "user": std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
+        "ttl": ttl,
+    })
+    .to_string();
+
+    match http(
+        "POST",
+        &format!("{}/preauth", base_url().trim_end_matches('/')),
+        Some(&payload),
+    ) {
+        Ok((200, body)) => {
+            let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            println!("pre-authorised {} for {}s", service, ttl);
+            println!(
+                "  {}",
+                v.get("url").and_then(Value::as_str).unwrap_or("(no url)")
+            );
+            0
+        }
+        Ok((code, body)) => {
+            eprintln!("daemon said {code}: {body}");
+            1
+        }
+        Err(e) => {
+            eprintln!("daemon unreachable: {e}");
+            1
         }
     }
 }
