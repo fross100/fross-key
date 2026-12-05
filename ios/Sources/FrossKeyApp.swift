@@ -2,13 +2,12 @@ import SwiftUI
 
 @main
 struct FrossKeyApp: App {
+    @State private var model = AppModel()
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .onOpenURL { url in
-                    // M3: frosskey://<host>/<token> -> fetch details, approve with Face ID.
-                    ContentView.lastURL = url
-                }
+            ContentView(model: model)
+                .onOpenURL { model.open($0) }
         }
     }
 }

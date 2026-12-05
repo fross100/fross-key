@@ -23,6 +23,7 @@ fn main() {
         Some("pending") => pending(),
         Some("disable") => panic_switch(true),
         Some("enable") => panic_switch(false),
+        Some("enroll") => enroll(&args[1..]),
         Some("--version") | Some("-V") => {
             println!("fross-key {}", env!("CARGO_PKG_VERSION"));
             0
@@ -49,6 +50,7 @@ fn usage() {
          \x20 deny <token|url>        sign and deny a pending request\n\
          \x20 status                  daemon health and enrolled device count\n\
          \x20 pending                 list pending requests\n\
+         \x20 enroll <hex> [--id]    enroll a device public key\n\
          \x20 disable                 panic switch: PAM falls back to password\n\
          \x20 enable                  undo the panic switch\n\n\
          Env: FROSS_KEY_SOCKET, FROSS_KEY_BASE_URL, FROSS_KEY_DEVICES\n",
@@ -398,6 +400,60 @@ fn pending() -> i32 {
             1
         }
     }
+}
+
+fn enroll(args: &[String]) -> i32 {
+    let mut hex = None;
+    let mut id = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--id" | "-i" => {
+                id = args.get(i + 1).cloned();
+                i += 2;
+            }
+            other => {
+                hex = Some(other.to_string());
+                i += 1;
+            }
+        }
+    }
+    let Some(hex) = hex else {
+        eprintln!("usage: fross-key enroll <public-key-hex> [--id name]");
+        return 2;
+    };
+
+    // Reject anything that is not a valid P-256 point before it reaches disk.
+    if let Err(e) = fross_key_keys::parse_public_key(hex.trim()) {
+        eprintln!("invalid public key: {e}");
+        return 1;
+    }
+
+    let id = id.unwrap_or_else(|| "phone".to_string());
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        eprintln!("invalid device id: use letters, digits, '-' or '_'");
+        return 2;
+    }
+
+    let dir = devices_dir();
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("cannot create {}: {e}", dir.display());
+        return 1;
+    }
+    let path = dir.join(format!("{id}.pub"));
+    if let Err(e) = std::fs::write(&path, format!("{}\n", hex.trim())) {
+        eprintln!("cannot write {}: {e}", path.display());
+        return 1;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644));
+
+    println!("enrolled '{id}' -> {}", path.display());
+    0
 }
 
 fn disabled_path() -> PathBuf {

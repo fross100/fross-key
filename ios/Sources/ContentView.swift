@@ -1,35 +1,153 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
-    /// Set by the app when a `frosskey://` URL opens.
-    static var lastURL: URL?
+    @Bindable var model: AppModel
 
-    @State private var pending: URL?
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if let details = model.details {
+                        ApprovalCard(model: model, details: details)
+                    } else {
+                        StatusCard(model: model)
+                        PasteCard(model: model)
+                        DeviceCard(model: model)
+                    }
+
+                    if !model.message.isEmpty {
+                        Label(model.message, systemImage: "checkmark.seal")
+                            .foregroundStyle(.green)
+                    }
+                    if let error = model.errorMessage {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                    }
+                }
+                .padding(20)
+            }
+            .navigationTitle("FrossKey")
+            .toolbar {
+                if model.details != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Close") { model.reset() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct StatusCard: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Waiting for a request")
+                .font(.headline)
+            Text("Run `sudo` on your machine, then open the link it prints — or paste it below.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct PasteCard: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Approval link").font(.subheadline.weight(.semibold))
+            TextField("https://fromarchy.tailf2a03a.ts.net/req/…", text: $model.pastedURL)
+                .textFieldStyle(.roundedBorder)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            Button("Open") { model.openPasted() }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.pastedURL.isEmpty)
+        }
+    }
+}
+
+private struct DeviceCard: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("This device").font(.subheadline.weight(.semibold))
+            Text(model.publicKeyHex.isEmpty ? "no key" : model.publicKeyHex)
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+                .lineLimit(4)
+
+            if !model.publicKeyHex.isEmpty {
+                Button("Copy public key") {
+                    UIPasteboard.general.string = model.publicKeyHex
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Text("Enroll on the PC with:\n`fross-key enroll <hex> --id <name>`")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct ApprovalCard: View {
+    @Bindable var model: AppModel
+    let details: RequestDetails
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("FrossKey")
-                .font(.largeTitle.weight(.semibold))
+            Text(details.cmd)
+                .font(.system(.title3, design: .monospaced))
+                .textSelection(.enabled)
 
-            Text("M0 scaffold — hello world. Approval flow lands in M3.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                row("service", details.service)
+                row("user", details.user)
+                row("host", details.host)
+                row("tty", details.tty)
+            }
+            .font(.callout)
 
-            Divider()
+            HStack(spacing: 12) {
+                Button(role: .destructive) {
+                    Task { await model.deny() }
+                } label: {
+                    Text("Deny").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
 
-            LabeledContent("Daemon", value: "not connected")
-            LabeledContent("Device key", value: "not enrolled")
-            LabeledContent("Pending", value: pending?.absoluteString ?? "—")
+                Button {
+                    Task { await model.approve() }
+                } label: {
+                    Text("Approve").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .disabled(model.busy)
 
-            Spacer()
+            if model.busy {
+                ProgressView().frame(maxWidth: .infinity)
+            }
         }
-        .padding(24)
-        .task {
-            pending = Self.lastURL
+        .padding(16)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).monospaced()
         }
     }
 }
 
 #Preview {
-    ContentView()
+    ContentView(model: AppModel())
 }
