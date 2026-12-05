@@ -133,9 +133,17 @@ pub fn load_devices(dir: &Path) -> Result<Vec<(String, VerifyingKey)>, KeyError>
     Ok(out)
 }
 
-/// Parse an uncompressed SEC1 P-256 point from hex.
+/// Parse a P-256 public key from hex.
+///
+/// Accepts both the 65-byte uncompressed SEC1 form (`04 || X || Y`) and the
+/// 64-byte raw `X || Y` form that CryptoKit's `rawRepresentation` produces on
+/// the Secure Enclave. The prefix is added rather than requiring callers to know
+/// which encoding their platform emits.
 pub fn parse_public_key(hex: &str) -> Result<VerifyingKey, KeyError> {
-    let bytes = from_hex(hex)?;
+    let mut bytes = from_hex(hex)?;
+    if bytes.len() == 64 {
+        bytes.insert(0, 0x04);
+    }
     VerifyingKey::from_sec1_bytes(&bytes).map_err(|_| KeyError::BadPoint)
 }
 
@@ -165,6 +173,30 @@ pub fn verify_any(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_raw_xy_without_sec1_prefix() {
+        // CryptoKit/Secure Enclave emit 64-byte X||Y; other platforms emit 65
+        // bytes with the 0x04 uncompressed prefix. Both must enrol the same key.
+        let dir = std::env::temp_dir().join(format!("fk-xy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let secret = generate_dev_key(&dir).unwrap();
+        let key_path = dir.join("dev.key");
+        fs::write(&key_path, &secret).unwrap();
+        let key = load_dev_signing_key(&key_path).unwrap();
+
+        let uncompressed = key.verifying_key().to_encoded_point(false);
+        let with_prefix = to_hex(uncompressed.as_bytes());
+        let raw_xy = &with_prefix[2..];
+        assert_eq!(with_prefix.len(), 130);
+        assert_eq!(raw_xy.len(), 128);
+
+        let a = parse_public_key(&with_prefix).unwrap();
+        let b = parse_public_key(raw_xy).unwrap();
+        assert_eq!(a, b);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn hex_roundtrip() {

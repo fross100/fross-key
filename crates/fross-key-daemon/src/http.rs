@@ -4,20 +4,26 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use crate::audit::Audit;
 use crate::config::Config;
 use crate::store::Store;
 
 /// (status, content type, body)
 type Reply = (&'static str, &'static str, String);
 
-pub fn serve(cfg: Arc<Config>, store: Arc<Store>) -> std::io::Result<()> {
+pub fn serve(cfg: Arc<Config>, store: Arc<Store>, audit: Arc<Audit>) -> std::io::Result<()> {
     let listener = TcpListener::bind(&cfg.bind)?;
-    serve_on(listener, cfg, store)
+    serve_on(listener, cfg, store, audit)
 }
 
 /// Serve on an already-bound listener. Split out so integration tests can bind
 /// port 0 and learn the real port.
-pub fn serve_on(listener: TcpListener, cfg: Arc<Config>, store: Arc<Store>) -> std::io::Result<()> {
+pub fn serve_on(
+    listener: TcpListener,
+    cfg: Arc<Config>,
+    store: Arc<Store>,
+    audit: Arc<Audit>,
+) -> std::io::Result<()> {
     let addr = listener
         .local_addr()
         .map(|a| a.to_string())
@@ -27,8 +33,9 @@ pub fn serve_on(listener: TcpListener, cfg: Arc<Config>, store: Arc<Store>) -> s
         let Ok(stream) = stream else { continue };
         let cfg = Arc::clone(&cfg);
         let store = Arc::clone(&store);
+        let audit = Arc::clone(&audit);
         std::thread::spawn(move || {
-            if let Err(e) = handle(stream, &cfg, &store) {
+            if let Err(e) = handle(stream, &cfg, &store, &audit) {
                 eprintln!("fross-keyd: http handler error: {e}");
             }
         });
@@ -36,7 +43,12 @@ pub fn serve_on(listener: TcpListener, cfg: Arc<Config>, store: Arc<Store>) -> s
     Ok(())
 }
 
-fn handle(mut stream: TcpStream, cfg: &Config, store: &Store) -> std::io::Result<()> {
+fn handle(
+    mut stream: TcpStream,
+    cfg: &Config,
+    store: &Store,
+    audit: &Audit,
+) -> std::io::Result<()> {
     stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
 
@@ -67,7 +79,8 @@ fn handle(mut stream: TcpStream, cfg: &Config, store: &Store) -> std::io::Result
         reader.read_exact(&mut body)?;
     }
 
-    let (status, content_type, payload) = route(&method, &path, wants_html, &body, cfg, store);
+    let (status, content_type, payload) =
+        route(&method, &path, wants_html, &body, cfg, store, audit);
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
         payload.len()
@@ -83,6 +96,7 @@ fn route(
     body: &[u8],
     cfg: &Config,
     store: &Store,
+    audit: &Audit,
 ) -> Reply {
     match (method, path) {
         ("GET", "/healthz") => {
@@ -131,17 +145,24 @@ fn route(
                 );
             }
             if store.deny(token) {
+                if let Some(snapshot) = store.snapshot(token) {
+                    audit.record(
+                        "denied",
+                        token,
+                        &[("service", &snapshot.service), ("user", &snapshot.user)],
+                    );
+                }
                 json_reply("200 OK", json!({"status": "denied"}))
             } else {
                 json_reply("409 Conflict", json!({"error": "not pending"}))
             }
         }
-        ("POST", p) if p.starts_with("/req/") => approve(&p[5..], body, cfg, store),
+        ("POST", p) if p.starts_with("/req/") => approve(&p[5..], body, cfg, store, audit),
         _ => json_reply("404 Not Found", json!({"error": "no such route"})),
     }
 }
 
-fn approve(token: &str, body: &[u8], cfg: &Config, store: &Store) -> Reply {
+fn approve(token: &str, body: &[u8], cfg: &Config, store: &Store, audit: &Audit) -> Reply {
     let Some(snapshot) = store.snapshot(token) else {
         return json_reply(
             "404 Not Found",
@@ -179,6 +200,15 @@ fn approve(token: &str, body: &[u8], cfg: &Config, store: &Store) -> Reply {
     match fross_key_keys::verify_any(&devices, snapshot.signing.as_bytes(), sig) {
         Ok(Some(device_id)) => {
             if store.approve(token, &device_id) {
+                audit.record(
+                    "approved",
+                    token,
+                    &[
+                        ("service", &snapshot.service),
+                        ("user", &snapshot.user),
+                        ("device_id", &device_id),
+                    ],
+                );
                 json_reply(
                     "200 OK",
                     json!({"status": "approved", "device_id": device_id}),

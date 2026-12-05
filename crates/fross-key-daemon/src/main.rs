@@ -24,8 +24,9 @@ fn main() {
     {
         let cfg = Arc::clone(&cfg);
         let store = Arc::clone(&store);
+        let audit = Arc::clone(&audit);
         thread::spawn(move || {
-            if let Err(e) = http::serve(cfg, store) {
+            if let Err(e) = http::serve(cfg, store, audit) {
                 eprintln!("fross-keyd: http server failed: {e}");
             }
         });

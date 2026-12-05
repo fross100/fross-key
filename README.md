@@ -9,10 +9,10 @@ See [PLAN.md](PLAN.md) for the full plan, decisions, and milestones, and
 
 ## Status
 
-**M1 and M2 complete.** Core flow and the PAM module are verified against a
-throwaway PAM service. Real rollout to `sudo` is deliberately deferred until the
-iOS app exists, because every prompt would otherwise wait for the timeout and fall
-back to a password.
+**M0, M1, M2 and M3 complete — verified on real hardware.**
+The iOS app signs with a Secure Enclave key, the daemon verifies it, and the audit
+trail records every decision. Signing works on a free Apple ID with no Mac and no VM
+(see `docs/M0-FINDINGS.md`).
 
 ```
 daemon   token store, atomic single-use transitions, unix socket + HTTP,
@@ -23,8 +23,8 @@ cli      ask / approve / deny / dev-key / enroll / status / pending / log / doct
           / disable / enable
 pam      working module, verified return codes; installed but only referenced by
          test services (/etc/pam.d/fross-key-test, /etc/pam.d/fross-key-only)
-ios      approval UI + Secure Enclave signing; compiles in CI, not installable
-         until Apple Program enrolment (see docs/M0-FINDINGS.md)
+ios      approval UI + Secure Enclave signing, installed on the iPhone and approved
+         a real request end to end
 ```
 
 Tests: 22 (16 unit + 6 HTTP integration).

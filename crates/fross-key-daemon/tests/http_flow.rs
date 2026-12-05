@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use fross_key_daemon::audit::Audit;
 use fross_key_daemon::config::Config;
 use fross_key_daemon::http;
 use fross_key_daemon::store::Store;
@@ -51,6 +52,7 @@ fn fixture() -> Fixture {
         audit: dir.join("audit.log"),
     });
 
+    let audit = Arc::new(Audit::new(dir.join("audit.log")));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let store = Arc::new(Store::new());
@@ -59,7 +61,7 @@ fn fixture() -> Fixture {
         let cfg = Arc::clone(&cfg);
         let store = Arc::clone(&store);
         thread::spawn(move || {
-            let _ = http::serve_on(listener, cfg, store);
+            let _ = http::serve_on(listener, cfg, store, audit);
         });
     }
 

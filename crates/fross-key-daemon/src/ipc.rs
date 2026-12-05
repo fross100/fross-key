@@ -129,7 +129,7 @@ fn handle(stream: UnixStream, cfg: &Config, store: &Store, audit: &Audit) -> io:
     writer.flush()?;
 
     let started = Instant::now();
-    let timeout = Duration::from_millis(ask.timeout_ms.unwrap_or(8000).clamp(500, 30_000));
+    let timeout = Duration::from_millis(ask.timeout_ms.unwrap_or(8000).clamp(500, 300_000));
     let (status, device_id) = match store.wait(&token, timeout) {
         Outcome::Approved(id) => ("approved", Some(id)),
         Outcome::Denied => ("denied", None),
@@ -138,18 +138,21 @@ fn handle(stream: UnixStream, cfg: &Config, store: &Store, audit: &Audit) -> io:
         Outcome::Unknown => ("unknown", None),
     };
 
+    // Decisions are audited where they are taken (http.rs), so a late approval —
+    // arriving after this waiter gave up — is still recorded. Only the outcomes
+    // that never reach an approver are logged here.
     let elapsed = started.elapsed().as_millis().to_string();
-    let device = device_id.clone().unwrap_or_default();
-    audit.record(
-        status,
-        &token,
-        &[
-            ("service", &labels.0),
-            ("user", &labels.1),
-            ("device_id", &device),
-            ("elapsed_ms", &elapsed),
-        ],
-    );
+    if matches!(status, "timeout" | "expired" | "unknown") {
+        audit.record(
+            status,
+            &token,
+            &[
+                ("service", &labels.0),
+                ("user", &labels.1),
+                ("elapsed_ms", &elapsed),
+            ],
+        );
+    }
 
     writeln!(
         writer,
