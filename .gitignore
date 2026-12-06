@@ -13,3 +13,6 @@ xcuserdata/
 dev/signing/
 *.p12
 *.mobileprovision
+
+# local session notes — never committed
+SESSION-*.md
