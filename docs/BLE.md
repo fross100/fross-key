@@ -100,3 +100,27 @@ Expected: `GATT application registered` and `advertising as FrossKey`.
   state restoration.
 - If Bluetooth is off on either side, everything falls back to the HTTP paths
   (polling, shortcuts, QR, short link).
+
+## Hardware requirement (learned the hard way)
+
+The reference machine used a **`10d7:b012` Actions ATS2851** adapter, sold as
+"CSR8510 A10". It advertises correctly — the right 128-bit UUID, `Connectable: Yes`
+in nRF Connect — and **no central can ever connect through it**: four `btmon`
+captures contained zero `LE Create Connection` / `LE Connection Complete` events,
+including after clearing the phone's cache and retrying with `cancelPeripheralConnection`.
+
+nRF Connect (a third-party iOS app) also spins on Connect, which rules out FrossKey.
+The ATS2851 is a widely reported fake-CSR clone with broken pairing and connection
+paths on Linux (`btmgmt` even hangs on it, because it advertises HCI features it does
+not implement).
+
+Use an adapter known to work as a BLE peripheral: Realtek **RTL8761B** (e.g. TP-Link
+UB500) or any Intel/Broadcom built-in controller. Verify before blaming the code:
+
+```sh
+bluetoothctl --timeout 10 scan on     # from a second device: is the UUID visible?
+# then tap Connect in nRF Connect — it must connect, not spin
+```
+
+Classic Bluetooth (audio) can work on the ATS2851 while LE connections fail, so a
+headset connecting is not evidence that BLE peripheral mode works.
