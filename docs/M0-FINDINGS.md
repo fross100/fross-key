@@ -40,6 +40,8 @@ Installed permanently as `usbmuxd-tcp.service` (`packaging/systemd/usbmuxd-tcp.s
 4. **netmuxd cannot see the phone.** The kernel's `apple_mfi_fastcharge` module holds the
    USB interface; usbmuxd detaches that driver, netmuxd does not. Symptom: netmuxd's
    `DeviceList` stays empty while `idevice_id -l` works through usbmuxd.
+   (The netmuxd unit and installer were removed from this repo because of this;
+   `usbmuxd` + `usbmuxd-tcp.service` is the supported transport.)
 5. **`tailscale serve` provisions its certificate lazily** — the first HTTPS request
    blocks ~30 s while ACME runs. Later requests are ~9 ms.
 
