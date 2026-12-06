@@ -39,6 +39,7 @@ final class BLEManager: NSObject {
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var reconnectScheduled = false
+    private var connectTimeout: DispatchWorkItem?
 
     override init() {
         super.init()
@@ -70,17 +71,43 @@ final class BLEManager: NSObject {
 
     func start() {
         guard central.state == .poweredOn else { return }
-        central.scanForPeripherals(withServices: [Self.serviceUUID], options: nil)
-        // Reconnect to a known peripheral if iOS still remembers it.
-        for known in central.retrieveConnectedPeripherals(withServices: [Self.serviceUUID]) {
-            connect(known)
+
+        // A peripheral iOS already believes is connected cannot be re-connected: the
+        // system holds a stale handle and `connect` silently does nothing. Drop those
+        // first, then always connect from a fresh scan.
+        let stale = central.retrieveConnectedPeripherals(withServices: [Self.serviceUUID])
+        for known in stale {
+            status("dropping stale connection")
+            central.cancelPeripheralConnection(known)
         }
+
+        central.scanForPeripherals(withServices: [Self.serviceUUID], options: nil)
     }
 
     private func connect(_ target: CBPeripheral) {
+        if target.state == .connected {
+            // Already linked: skip the handshake and go straight to discovery.
+            peripheral = target
+            target.delegate = self
+            target.discoverServices([Self.serviceUUID])
+            return
+        }
+
         peripheral = target
         target.delegate = self
         central.connect(target, options: nil)
+
+        // iOS can leave a connection pending indefinitely. If nothing arrives, cancel
+        // and retry — that is what makes the system re-issue the link-layer connect.
+        connectTimeout?.cancel()
+        let work = DispatchWorkItem { [weak self, weak target] in
+            guard let self, let target, target.state != .connected else { return }
+            self.status("connect timed out, retrying")
+            self.central.cancelPeripheralConnection(target)
+            self.scheduleReconnect()
+        }
+        connectTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
     }
 
     private func scheduleReconnect() {
@@ -125,11 +152,12 @@ extension BLEManager: CBCentralManagerDelegate {
         rssi RSSI: NSNumber
     ) {
         central.stopScan()
-        status("found \(peripheral.name ?? "peripheral"), connecting")
+        status("found \(peripheral.name ?? "unnamed"), connecting")
         connect(peripheral)
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        connectTimeout?.cancel()
         status("connected, discovering services")
         peripheral.discoverServices([Self.serviceUUID])
     }
