@@ -26,6 +26,11 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        NSBluetoothAlwaysUsageDescription: >-
+          FrossKey uses Bluetooth to be woken when an approval is waiting, so you do
+          not have to open the app. No approval data is exchanged over Bluetooth.
+        UIBackgroundModes:
+          - bluetooth-central
         NSFaceIDUsageDescription: >-
           FrossKey uses Face ID to authorise the hardware key that signs sudo and
           unlock approvals. Your biometric data never leaves this device.

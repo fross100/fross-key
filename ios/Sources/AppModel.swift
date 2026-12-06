@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 
 @Observable
 @MainActor
@@ -14,6 +15,7 @@ final class AppModel {
     var busy = false
     var watching = false
 
+    private let ble = BLEManager()
     private var watchTask: Task<Void, Never>?
     private let watchBaseKey = "frosskey.watchBase"
     var daemonAddress: String =
@@ -47,6 +49,29 @@ final class AppModel {
         daemonAddress = url.absoluteString
         errorMessage = nil
         message = "Daemon address saved"
+    }
+
+    /// Start the BLE link and ask for notification permission. Safe to call twice.
+    func startBLE() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        NotificationCenter.default.addObserver(
+            forName: .frossKeyOpen,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let url = note.object as? URL else { return }
+            Task { @MainActor in self?.open(url) }
+        }
+        // A pushed request also starts the watch loop's job: show it if we are open.
+        ble.onRequest = { [weak self] request in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.details == nil, let url = URL(string: request.url) {
+                    self.open(url)
+                }
+            }
+        }
+        ble.start()
     }
 
     func toggleWatching() {
