@@ -25,7 +25,7 @@ fn main() {
         Some("enable") => panic_switch(false),
         Some("enroll") => enroll(&args[1..]),
         Some("preauth") => preauth(&args[1..]),
-        Some("qr") => qr(),
+        Some("qr") => qr(&args[1..]),
         Some("log") => audit_log(&args[1..]),
         Some("doctor") => doctor(),
         Some("--version") | Some("-V") => {
@@ -56,7 +56,7 @@ fn usage() {
          \x20 pending                 list pending requests\n\
          \x20 enroll <hex> [--id]    enroll a device public key\n\
          \x20 preauth [--service S]  pre-approve the next unlock of a service\n\
-         \x20 qr                      print the pending request as a QR code\n\
+         \x20 qr [--cmd <text>]      draw a QR; with --cmd it creates the request first\n\
          \x20 disable                 panic switch: PAM falls back to password\n\
          \x20 enable                  undo the panic switch\n\
          \x20 log [n]                 recent audit entries (default 20)\n\
@@ -511,8 +511,99 @@ fn panic_switch(disable: bool) -> i32 {
     }
 }
 
-/// Render the oldest pending request as a scannable terminal QR.
-fn qr() -> i32 {
+/// Connect to the daemon, submit a request, and return the reader plus its URL.
+fn start_request(
+    cmd: &str,
+    service: &str,
+    timeout_ms: u64,
+) -> Option<(BufReader<UnixStream>, String)> {
+    let payload = serde_json::json!({
+        "service": service,
+        "user": std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
+        "tty": tty(),
+        "host": hostname(),
+        "cmd": cmd,
+        "timeout_ms": timeout_ms,
+    });
+    let stream = UnixStream::connect(socket_path()).ok()?;
+    let mut writer = stream.try_clone().ok()?;
+    writeln!(writer, "{payload}").ok()?;
+
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).ok()? == 0 {
+        return None;
+    }
+    let value: Value = serde_json::from_str(&line).ok()?;
+    let url = value.get("url")?.as_str()?.to_string();
+    Some((reader, url))
+}
+
+/// Draw a QR. With `--cmd` it creates the request first, so one command is enough:
+/// `fross-key qr --cmd "pacman -Syu"`.
+fn qr(args: &[String]) -> i32 {
+    let mut cmd = None;
+    let mut service = "sudo".to_string();
+    let mut timeout_ms = 55000u64;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--cmd" | "-c" => {
+                cmd = args.get(i + 1).cloned();
+                i += 2;
+            }
+            "--service" | "-s" => {
+                if let Some(v) = args.get(i + 1) {
+                    service = v.clone();
+                }
+                i += 2;
+            }
+            "--timeout" | "-t" => {
+                if let Some(v) = args.get(i + 1).and_then(|v| v.parse().ok()) {
+                    timeout_ms = v;
+                }
+                i += 2;
+            }
+            other => {
+                cmd = Some(other.to_string());
+                i += 1;
+            }
+        }
+    }
+
+    if let Some(cmd) = cmd {
+        let Some((mut reader, url)) = start_request(&cmd, &service, timeout_ms) else {
+            eprintln!("cannot reach fross-keyd at {}", socket_path().display());
+            return 1;
+        };
+        println!("{cmd}");
+        println!("{service}");
+        println!();
+        match render_qr(&url) {
+            Some(art) => print!("{art}"),
+            None => {
+                eprintln!("cannot build QR");
+                return 1;
+            }
+        }
+        println!("{url}");
+        println!();
+        println!("waiting for approval…");
+
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            eprintln!("daemon closed the connection");
+            return 1;
+        }
+        let value: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        let status = value
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        println!("{status}");
+        return if status == "approved" { 0 } else { 4 };
+    }
+
     let body = match http(
         "GET",
         &format!("{}/pending", base_url().trim_end_matches('/')),
