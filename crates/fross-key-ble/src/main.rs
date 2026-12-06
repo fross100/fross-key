@@ -116,14 +116,18 @@ async fn main() -> bluer::Result<()> {
     adapter.set_discoverable_timeout(0).await?;
     adapter.set_discoverable(true).await?;
 
+    // Keep the legacy 31-byte advertisement under the limit: flags plus a 128-bit
+    // UUID is 21 bytes, so there is no room for a name. BlueZ silently drops AD
+    // fields that do not fit, and a dropped service UUID makes iOS match only its
+    // cached copy of the peripheral. The name is not needed: iOS reads the GAP name
+    // after connecting, and the app filters by service UUID anyway.
     let advertisement = Advertisement {
         service_uuids: [SERVICE_UUID.parse().expect("service uuid")].into(),
-        local_name: Some("FrossKey".to_string()),
         discoverable: Some(true),
         ..Default::default()
     };
     let _adv_handle = adapter.advertise(advertisement).await?;
-    eprintln!("fross-key-ble: advertising as FrossKey");
+    eprintln!("fross-key-ble: advertising (service uuid only, no local name)");
 
     let watcher = adapter.clone();
     tokio::spawn(async move {
@@ -174,6 +178,7 @@ async fn devices_connected(adapter: &bluer::Adapter) -> bool {
         if let Ok(device) = adapter.device(address)
             && device.is_connected().await.unwrap_or(false)
         {
+            eprintln!("fross-key-ble: connected device {address}");
             return true;
         }
     }
