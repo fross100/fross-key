@@ -63,10 +63,14 @@ async fn main() -> bluer::Result<()> {
                         method: CharacteristicNotifyMethod::Fun(Box::new(move |mut notifier| {
                             let mut rx = request_rx.clone();
                             async move {
+                                eprintln!("fross-key-ble: subscriber attached");
                                 // Send whatever is already pending on subscribe.
                                 let current = rx.borrow().clone();
                                 if !current.is_empty() {
-                                    let _ = notifier.notify(current).await;
+                                    match notifier.notify(current).await {
+                                        Ok(()) => eprintln!("fross-key-ble: sent on subscribe"),
+                                        Err(e) => eprintln!("fross-key-ble: notify failed: {e}"),
+                                    }
                                 }
                                 loop {
                                     if rx.changed().await.is_err() {
@@ -74,7 +78,12 @@ async fn main() -> bluer::Result<()> {
                                     }
                                     let value = rx.borrow().clone();
                                     if !value.is_empty() {
-                                        let _ = notifier.notify(value).await;
+                                        match notifier.notify(value).await {
+                                            Ok(()) => eprintln!("fross-key-ble: notified"),
+                                            Err(e) => {
+                                                eprintln!("fross-key-ble: notify failed: {e}")
+                                            }
+                                        }
                                     }
                                 }
                             }
