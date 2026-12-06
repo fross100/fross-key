@@ -208,13 +208,16 @@ pub unsafe extern "C" fn pam_sm_authenticate(
 
     // With no enrolled device there is nothing to verify against: stay out of the
     // way so password auth still works on a fresh install.
-    let enrolled = std::fs::read_dir(&args.devices)
-        .map(|d| {
-            d.filter_map(Result::ok)
-                .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("pub"))
-                .count()
-        })
-        .unwrap_or(0);
+    // Unreadable is not the same as empty: the lock screen runs as the desktop
+    // user and may not be able to list /etc/fross-key/devices.d. In that case ask
+    // the daemon (which runs as root) instead of silently disabling ourselves.
+    let enrolled = match std::fs::read_dir(&args.devices) {
+        Ok(dir) => dir
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("pub"))
+            .count(),
+        Err(_) => 1,
+    };
     if enrolled == 0 {
         return PAM_AUTHINFO_UNAVAIL;
     }
