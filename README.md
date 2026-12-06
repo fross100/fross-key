@@ -46,6 +46,7 @@ Tests: 22 (16 unit + 6 HTTP integration).
 | **Listening** | FrossKey open → *Listen for requests* → run `sudo`, approve on the phone |
 | **Shortcut / Back Tap** | one action: `Open URLs` → `https://<daemon>/next` |
 | **Short link** | `https://<daemon>/r/<code>` printed by every prompt |
+| **Lock screen** | approval created at lock time, auto-unlocks on Face ID — see `docs/LOCKSCREEN.md` |
 
 Maintenance: re-sign the app every 7 days with Sideloadly (`docs/M0-FINDINGS.md`),
 and keep `usbmuxd` + `usbmuxd-tcp` running for that. Details: `docs/SHORTCUTS.md`.
