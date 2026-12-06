@@ -26,12 +26,35 @@ final class BLEManager: NSObject {
     /// Called on the main queue whenever the PC pushes a request.
     var onRequest: ((BLERequest) -> Void)?
 
+    static let categoryID = "FROSSKEY_REQUEST"
+    static let approveAction = "frosskey.approve"
+    static let denyAction = "frosskey.deny"
+
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var reconnectScheduled = false
 
     override init() {
         super.init()
+        let approve = UNNotificationAction(
+            identifier: Self.approveAction,
+            title: "Approve",
+            options: [.foreground]
+        )
+        let deny = UNNotificationAction(
+            identifier: Self.denyAction,
+            title: "Deny",
+            options: []
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(
+                identifier: Self.categoryID,
+                actions: [approve, deny],
+                intentIdentifiers: [],
+                options: []
+            )
+        ])
+
         central = CBCentralManager(
             delegate: self,
             queue: .main,
@@ -148,7 +171,8 @@ extension BLEManager: CBPeripheralDelegate {
         content.title = "FrossKey"
         content.body = "\(request.service): \(request.cmd)"
         content.sound = .default
-        content.userInfo = ["url": request.url]
+        content.categoryIdentifier = Self.categoryID
+        content.userInfo = ["url": request.url, "code": request.code]
 
         let notification = UNNotificationRequest(
             identifier: request.code,
