@@ -219,8 +219,42 @@ fn route(
             }
         }
         ("POST", "/preauth") => preauth(body, cfg, store, audit),
+        ("POST", "/disable") => set_disabled(cfg, audit, true),
+        ("POST", "/enable") => set_disabled(cfg, audit, false),
         ("POST", p) if p.starts_with("/req/") => approve(&p[5..], body, cfg, store, audit),
         _ => json_reply("404 Not Found", json!({"error": "no such route"})),
+    }
+}
+
+/// Panic switch. Disabling only downgrades to the password prompt — it never
+/// grants access — so a local user may flip it without sudo.
+fn set_disabled(cfg: &Config, audit: &Audit, disabled: bool) -> Reply {
+    let result = if disabled {
+        if let Some(parent) = cfg.disabled.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&cfg.disabled, b"disabled by fross-key disable\n")
+    } else {
+        match std::fs::remove_file(&cfg.disabled) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    };
+
+    match result {
+        Ok(()) => {
+            audit.record(
+                if disabled { "disabled" } else { "enabled" },
+                "-",
+                &[("service", "panic-switch")],
+            );
+            json_reply(
+                "200 OK",
+                json!({"disabled": disabled, "path": cfg.disabled.display().to_string()}),
+            )
+        }
+        Err(e) => json_reply("500 Internal Server Error", json!({"error": e.to_string()})),
     }
 }
 

@@ -2,16 +2,20 @@
 
 Nothing here is installed until M2. When it is, these are the ways back.
 
-## Panic switch (no reboot, no editing)
+## Panic switch (no reboot, no editing, **no sudo**)
 
 ```sh
-sudo fross-key disable
+fross-key disable
 ```
 
-Creates `/etc/fross-key/disabled`. `pam_fross_key.so` then returns
-`PAM_AUTHINFO_UNAVAIL` immediately, so every PAM stack falls through to the password.
+Asks the daemon (running as root) to create `/etc/fross-key/disabled`.
+`pam_fross_key.so` then returns `PAM_AUTHINFO_UNAVAIL` immediately, so every PAM stack
+falls through to the password — for `sudo` *and* the lock screen.
 
-Re-enable with `sudo fross-key enable`.
+Re-enable with `fross-key enable`. Both actions are written to the audit log.
+
+Disabling never grants access; it only downgrades to a password prompt, which is why
+a normal user may flip it without authenticating first.
 
 ## Remove the PAM lines by hand
 

@@ -479,6 +479,28 @@ fn disabled_path() -> PathBuf {
 }
 
 fn panic_switch(disable: bool) -> i32 {
+    // Any local user may flip this: disabling only falls back to the password.
+    let endpoint = if disable { "/disable" } else { "/enable" };
+    if let Ok((200, body)) = http(
+        "POST",
+        &format!("{}{endpoint}", base_url().trim_end_matches('/')),
+        Some("{}"),
+    ) {
+        let value: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        let disabled = value
+            .get("disabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(disable);
+        if disabled {
+            println!("FrossKey disabled: PAM falls back to the password");
+            println!("re-enable with: fross-key enable");
+        } else {
+            println!("FrossKey enabled");
+        }
+        return 0;
+    }
+
+    // Daemon unreachable (or too old): fall back to the file, which needs root.
     let path = disabled_path();
     if disable {
         if let Some(parent) = path.parent() {
