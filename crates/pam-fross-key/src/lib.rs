@@ -38,6 +38,8 @@ struct Args {
     /// Lock screens: only accept an existing pre-approval, never create a request
     /// and never block. Keeps password unlock instant.
     preauth_only: bool,
+    /// Render the approval URL as a scannable QR next to the link.
+    qr: bool,
 }
 
 impl Args {
@@ -48,6 +50,7 @@ impl Args {
             disabled: PathBuf::from(DEFAULT_DISABLED),
             devices: PathBuf::from(DEFAULT_DEVICES),
             preauth_only: false,
+            qr: false,
         }
     }
 }
@@ -81,6 +84,8 @@ unsafe fn parse_args(argc: c_int, argv: *mut *const c_char) -> Args {
             args.devices = PathBuf::from(v);
         } else if text == "preauth_only" {
             args.preauth_only = true;
+        } else if text == "qr" {
+            args.qr = true;
         }
     }
     args
@@ -136,6 +141,45 @@ fn command_description(service: &str) -> String {
         // Screen lock and other services have no meaningful command line.
         _ => format!("{service}: sign in"),
     }
+}
+
+/// Two QR modules per character cell using half blocks, with a quiet zone.
+/// Same renderer as `fross-key qr`; kept local so the module stays a single file.
+fn render_qr(text: &str) -> Option<String> {
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    let width = code.width();
+    let colors = code.to_colors();
+    let dark =
+        |x: usize, y: usize| y < width && x < width && colors[y * width + x] == qrcode::Color::Dark;
+
+    const QUIET: usize = 2;
+    let mut out = String::new();
+    for _ in 0..QUIET {
+        out.push_str(&" ".repeat(width + QUIET * 2));
+        out.push('\n');
+    }
+    let mut y = 0;
+    while y < width {
+        out.push_str(&" ".repeat(QUIET));
+        for x in 0..width {
+            let top = dark(x, y);
+            let bottom = dark(x, y + 1);
+            out.push(match (top, bottom) {
+                (true, true) => '\u{2588}',
+                (true, false) => '\u{2580}',
+                (false, true) => '\u{2584}',
+                (false, false) => ' ',
+            });
+        }
+        out.push_str(&" ".repeat(QUIET));
+        out.push('\n');
+        y += 2;
+    }
+    for _ in 0..QUIET {
+        out.push_str(&" ".repeat(width + QUIET * 2));
+        out.push('\n');
+    }
+    Some(out)
 }
 
 /// Ask the daemon whether an approved pre-authorisation exists, consuming it.
@@ -279,7 +323,14 @@ pub unsafe extern "C" fn pam_sm_authenticate(
         return PAM_AUTHINFO_UNAVAIL;
     }
     if let Some(url) = first.get("url").and_then(|v| v.as_str()) {
-        unsafe { show(pamh, &format!("FrossKey: approve at {url}")) };
+        let mut message = format!("FrossKey: approve at {url}");
+        if args.qr {
+            if let Some(art) = render_qr(url) {
+                message.push('\n');
+                message.push_str(&art);
+            }
+        }
+        unsafe { show(pamh, &message) };
     }
 
     line.clear();
@@ -318,4 +369,14 @@ pub extern "C" fn pam_sm_acct_mgmt(
     _argv: *const *const c_char,
 ) -> c_int {
     PAM_IGNORE
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn qr_renderer_produces_blocks() {
+        let art = super::render_qr("https://fromarchy.tailf2a03a.ts.net/r/1b9ec065").unwrap();
+        assert!(art.contains('\u{2588}') || art.contains('\u{2580}') || art.contains('\u{2584}'));
+        assert!(art.lines().count() > 12);
+    }
 }

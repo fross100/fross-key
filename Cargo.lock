@@ -292,6 +292,7 @@ dependencies = [
 name = "pam-fross-key"
 version = "0.1.0"
 dependencies = [
+ "qrcode",
  "serde_json",
 ]
 
