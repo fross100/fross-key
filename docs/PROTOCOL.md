@@ -29,14 +29,37 @@ Fields must not contain `|`, `\n`, `\r`, or `\0`. Rejected, never escaped.
 A token is 16 random bytes, base32 encoded, single use. State transitions must be
 atomic (compare-and-swap), so a duplicated POST cannot be approved twice.
 
-## Endpoints (M1)
+## Endpoints
 
 ```
 GET  /healthz             { ok, devices }
-GET  /pending             pending requests
+GET  /pending             pending requests with their short codes and URLs
+GET  /next                frosskey:// deep link for the oldest pending request
 GET  /req/<token>         request details (JSON, or HTML when Accept: text/html)
+GET  /r/<code>            same, addressed by short code
 POST /req/<token>         { signature } -> approve
-POST /req/<token>/deny    {} -> deny
+POST /req/<token>/deny    {} -> deny                       (no signature required)
+POST /r/<code>            same as /req, by short code
+POST /preauth             { service, user, ttl } -> standing approval for a service
+POST /disable             panic switch: module returns AUTHINFO_UNAVAIL
+POST /enable              undo the panic switch
+```
+
+Short codes are 8 hex characters, unique among pending requests, and accepted
+anywhere a token is. Denial carries no signature by design: it can only refuse a
+request, never grant one.
+
+## Unix socket (PAM module only)
+
+Newline-delimited JSON over `/run/fross-key/sock` (0660 root:<user group>).
+
+```
+-> {"service","user","tty","host","cmd","timeout_ms"}
+<- {"token","url","expires"}
+<- {"status":"approved"|"denied"|"expired"|"timeout","device_id":…}
+
+-> {"action":"check_preauth","service","user"}
+<- {"status":"approved"|"none"}          consumed on "approved"
 ```
 
 Base URL is carried in the PAM prompt itself, so the phone performs no discovery:

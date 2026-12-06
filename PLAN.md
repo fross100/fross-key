@@ -5,17 +5,22 @@ Linux privilege elevation and screen unlock.
 
 Status: **planned** · Scope: v1 · Target machine: `fromarchy` (Arch / Omarchy)
 
-> **Current progress (2026-12-05)**
+> **Current progress (2026-12-06) — shipped**
 >
 > | Milestone | State |
 > |---|---|
-> | M0 logistics | partial — Tailscale HTTPS ✅, CI ✅, netmuxd ✅; **iOS signing blocked** (Apple auth change + free accounts have no portal access, see `docs/M0-FINDINGS.md`) |
-> | M1 protocol + daemon | ✅ done, 16 tests |
-> | M2 PAM module | ✅ done, return codes verified via libpam |
-> | M3 iOS app | code complete and compiling in CI; **not installed or run** |
-> | M4 packaging | systemd unit + PAM test service written, not finalized |
+> | M0 logistics | ✅ free Apple ID via Sideloadly under Wine + TCP mux bridge (`docs/M0-FINDINGS.md`) |
+> | M1 protocol + daemon | ✅ 27 tests, audit trail, `/next`, short codes |
+> | M2 PAM module | ✅ wired into `sudo` + `omarchy-lock-password`, QR and preauth modes |
+> | M3 iOS app | ✅ running on the iPhone, Secure Enclave signing verified |
+> | M4 packaging | ✅ systemd units (daemon, mux bridge, lock helper), signing + install scripts |
 >
-> Next unblocking step: Apple Developer Program enrolment — `docs/SIGNING.md`.
+> Extras beyond the original plan: browser approval page, short `/r/<code>` links,
+> terminal QR, iOS Shortcuts entry point, lock-screen pre-authorisation with
+> auto-unlock, panic switch without sudo.
+>
+> Open, deliberately: APNs push (needs the paid Program) and BLE proximity (the free
+> alternative). Both are described in `docs/LOCKSCREEN.md` and the README.
 
 
 ---
