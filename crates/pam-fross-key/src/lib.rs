@@ -324,11 +324,9 @@ pub unsafe extern "C" fn pam_sm_authenticate(
     }
     if let Some(url) = first.get("url").and_then(|v| v.as_str()) {
         let mut message = format!("FrossKey: approve at {url}");
-        if args.qr {
-            if let Some(art) = render_qr(url) {
-                message.push('\n');
-                message.push_str(&art);
-            }
+        if let (true, Some(art)) = (args.qr, render_qr(url)) {
+            message.push('\n');
+            message.push_str(&art);
         }
         unsafe { show(pamh, &message) };
     }
