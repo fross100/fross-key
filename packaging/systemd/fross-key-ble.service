@@ -1,0 +1,27 @@
+[Unit]
+Description=FrossKey BLE peripheral (pushes pending approvals to the phone)
+Documentation=https://github.com/fross100/fross-key
+After=bluetooth.target fross-keyd.service
+Requires=fross-keyd.service
+Wants=bluetooth.target
+
+[Service]
+Type=simple
+# BlueZ allows GATT registration for the active local session; no root needed.
+User=fross
+Group=fross
+ExecStart=/usr/local/bin/fross-key-ble
+Restart=on-failure
+RestartSec=3s
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_BLUETOOTH
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
