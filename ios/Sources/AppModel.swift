@@ -14,6 +14,7 @@ final class AppModel {
     var pastedURL = ""
     var busy = false
     var watching = false
+    var bleStatus = "bluetooth idle"
 
     private let ble = BLEManager()
     private var watchTask: Task<Void, Never>?
@@ -63,6 +64,9 @@ final class AppModel {
             Task { @MainActor in self?.open(url) }
         }
         // A pushed request also starts the watch loop's job: show it if we are open.
+        ble.onStatus = { [weak self] text in
+            Task { @MainActor in self?.bleStatus = text }
+        }
         ble.onRequest = { [weak self] request in
             Task { @MainActor in
                 guard let self else { return }

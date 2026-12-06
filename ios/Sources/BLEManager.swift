@@ -25,6 +25,12 @@ final class BLEManager: NSObject {
 
     /// Called on the main queue whenever the PC pushes a request.
     var onRequest: ((BLERequest) -> Void)?
+    /// Human-readable link state, shown in the app so failures are visible.
+    var onStatus: ((String) -> Void)?
+
+    private func status(_ text: String) {
+        onStatus?(text)
+    }
 
     static let categoryID = "FROSSKEY_REQUEST"
     static let approveAction = "frosskey.approve"
@@ -89,8 +95,18 @@ final class BLEManager: NSObject {
 
 extension BLEManager: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        if central.state == .poweredOn {
+        switch central.state {
+        case .poweredOn:
+            status("scanning for FrossKey")
             start()
+        case .unauthorized:
+            status("Bluetooth permission denied")
+        case .poweredOff:
+            status("Bluetooth is off")
+        case .unsupported:
+            status("Bluetooth unsupported")
+        default:
+            status("Bluetooth state \(central.state.rawValue)")
         }
     }
 
@@ -109,10 +125,12 @@ extension BLEManager: CBCentralManagerDelegate {
         rssi RSSI: NSNumber
     ) {
         central.stopScan()
+        status("found \(peripheral.name ?? "peripheral"), connecting")
         connect(peripheral)
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        status("connected, discovering services")
         peripheral.discoverServices([Self.serviceUUID])
     }
 
@@ -121,6 +139,7 @@ extension BLEManager: CBCentralManagerDelegate {
         didFailToConnect peripheral: CBPeripheral,
         error: Error?
     ) {
+        status("connect failed: \(error?.localizedDescription ?? "unknown")")
         scheduleReconnect()
     }
 
@@ -129,13 +148,18 @@ extension BLEManager: CBCentralManagerDelegate {
         didDisconnectPeripheral peripheral: CBPeripheral,
         error: Error?
     ) {
+        status("disconnected, retrying")
         scheduleReconnect()
     }
 }
 
 extension BLEManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        for service in peripheral.services ?? [] where service.uuid == Self.serviceUUID {
+        let found = (peripheral.services ?? []).filter { $0.uuid == Self.serviceUUID }
+        if found.isEmpty {
+            status("service not found on peripheral")
+        }
+        for service in found {
             peripheral.discoverCharacteristics([Self.requestUUID], for: service)
         }
     }
@@ -145,8 +169,24 @@ extension BLEManager: CBPeripheralDelegate {
         didDiscoverCharacteristicsFor service: CBService,
         error: Error?
     ) {
-        for characteristic in service.characteristics ?? [] where characteristic.uuid == Self.requestUUID {
+        let request = (service.characteristics ?? []).filter { $0.uuid == Self.requestUUID }
+        if request.isEmpty {
+            status("request characteristic missing")
+        }
+        for characteristic in request {
             peripheral.setNotifyValue(true, for: characteristic)
+        }
+    }
+
+    func peripheral(
+        _ peripheral: CBPeripheral,
+        didUpdateNotificationStateFor characteristic: CBCharacteristic,
+        error: Error?
+    ) {
+        if let error {
+            status("subscribe failed: \(error.localizedDescription)")
+        } else {
+            status(characteristic.isNotifying ? "listening for requests" : "not subscribed")
         }
     }
 

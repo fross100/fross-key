@@ -106,6 +106,9 @@ private struct DeviceCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("This device").font(.subheadline.weight(.semibold))
+            Label(model.bleStatus, systemImage: "wave.3.right")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Text(model.publicKeyHex.isEmpty ? "no key" : model.publicKeyHex)
                 .font(.system(.caption, design: .monospaced))
                 .textSelection(.enabled)
