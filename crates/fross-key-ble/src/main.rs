@@ -102,6 +102,11 @@ async fn main() -> bluer::Result<()> {
     let _app_handle = adapter.serve_gatt_application(app).await?;
     eprintln!("fross-key-ble: GATT application registered");
 
+    // BlueZ only marks advertisements connectable while the adapter is discoverable;
+    // without this the phone sees us but its connection attempt goes nowhere.
+    adapter.set_discoverable_timeout(0).await?;
+    adapter.set_discoverable(true).await?;
+
     let advertisement = Advertisement {
         service_uuids: [SERVICE_UUID.parse().expect("service uuid")].into(),
         local_name: Some("FrossKey".to_string()),
@@ -111,9 +116,24 @@ async fn main() -> bluer::Result<()> {
     let _adv_handle = adapter.advertise(advertisement).await?;
     eprintln!("fross-key-ble: advertising as FrossKey");
 
+    let watcher = adapter.clone();
     tokio::spawn(async move {
         let mut last: Option<String> = None;
+        let mut was_connected = false;
         loop {
+            let connected = devices_connected(&watcher).await;
+            if connected != was_connected {
+                was_connected = connected;
+                eprintln!(
+                    "fross-key-ble: phone {}",
+                    if connected {
+                        "connected"
+                    } else {
+                        "disconnected"
+                    }
+                );
+            }
+
             match fetch_pending().await {
                 Some(pending) if last.as_deref() != Some(pending.code.as_str()) => {
                     last = Some(pending.code.clone());
@@ -134,6 +154,21 @@ async fn main() -> bluer::Result<()> {
     tokio::signal::ctrl_c().await.ok();
     eprintln!("fross-key-ble: shutting down");
     Ok(())
+}
+
+/// True if any known BLE peer currently has an established connection.
+async fn devices_connected(adapter: &bluer::Adapter) -> bool {
+    let Ok(addresses) = adapter.device_addresses().await else {
+        return false;
+    };
+    for address in addresses {
+        if let Ok(device) = adapter.device(address)
+            && device.is_connected().await.unwrap_or(false)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Minimal GET against the local daemon; the phone never talks to this endpoint.
