@@ -93,27 +93,29 @@ fn dev_root() -> PathBuf {
 }
 
 fn socket_path() -> PathBuf {
-    std::env::var("FROSS_KEY_SOCKET")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            if is_root() {
-                PathBuf::from("/run/fross-key/sock")
-            } else {
-                dev_root().join("sock")
-            }
-        })
+    if let Some(explicit) = std::env::var_os("FROSS_KEY_SOCKET") {
+        return PathBuf::from(explicit);
+    }
+    // Prefer the installed system socket; the dev layout is only a fallback for a
+    // machine where the daemon was never installed.
+    let system = PathBuf::from("/run/fross-key/sock");
+    if is_root() || system.exists() {
+        system
+    } else {
+        dev_root().join("sock")
+    }
 }
 
 fn devices_dir() -> PathBuf {
-    std::env::var("FROSS_KEY_DEVICES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            if is_root() {
-                PathBuf::from("/etc/fross-key/devices.d")
-            } else {
-                dev_root().join("devices.d")
-            }
-        })
+    if let Some(explicit) = std::env::var_os("FROSS_KEY_DEVICES") {
+        return PathBuf::from(explicit);
+    }
+    let system = PathBuf::from("/etc/fross-key/devices.d");
+    if is_root() || system.exists() {
+        system
+    } else {
+        dev_root().join("devices.d")
+    }
 }
 
 fn base_url() -> String {
@@ -465,15 +467,15 @@ fn enroll(args: &[String]) -> i32 {
 }
 
 fn disabled_path() -> PathBuf {
-    std::env::var("FROSS_KEY_DISABLED")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            if is_root() {
-                PathBuf::from("/etc/fross-key/disabled")
-            } else {
-                dev_root().join("disabled")
-            }
-        })
+    if let Some(explicit) = std::env::var_os("FROSS_KEY_DISABLED") {
+        return PathBuf::from(explicit);
+    }
+    let system = PathBuf::from("/etc/fross-key");
+    if is_root() || system.exists() {
+        system
+    } else {
+        dev_root().join("disabled")
+    }
 }
 
 fn panic_switch(disable: bool) -> i32 {
@@ -746,15 +748,15 @@ fn preauth(args: &[String]) -> i32 {
 }
 
 fn audit_path() -> PathBuf {
-    std::env::var("FROSS_KEY_AUDIT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            if is_root() {
-                PathBuf::from("/var/log/fross-key/audit.log")
-            } else {
-                dev_root().join("audit.log")
-            }
-        })
+    if let Some(explicit) = std::env::var_os("FROSS_KEY_AUDIT") {
+        return PathBuf::from(explicit);
+    }
+    let system = PathBuf::from("/var/log/fross-key/audit.log");
+    if is_root() || system.exists() {
+        system
+    } else {
+        dev_root().join("audit.log")
+    }
 }
 
 fn audit_log(args: &[String]) -> i32 {
