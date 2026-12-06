@@ -110,37 +110,6 @@ fn route(
         ("GET", "/healthz") => {
             json_reply("200 OK", json!({"ok": true, "devices": device_count(cfg)}))
         }
-        // Structured version for the Shortcuts app: fields it can branch on.
-        ("GET", "/next.json") => {
-            let next = store
-                .tokens()
-                .into_iter()
-                .filter_map(|token| store.snapshot(&token))
-                .find(|snapshot| snapshot.status == "pending");
-            match next {
-                Some(snapshot) => {
-                    let base = cfg.base_url.trim_end_matches('/');
-                    let https_url = format!("{base}/r/{}", snapshot.code);
-                    json_reply(
-                        "200 OK",
-                        json!({
-                            "code": snapshot.code,
-                            "url": https_url,
-                            "deep_link": format!(
-                                "frosskey://approve?url={}",
-                                percent_encode(&https_url)
-                            ),
-                            "cmd": snapshot.cmd_text,
-                            "service": snapshot.service,
-                            "user": snapshot.user,
-                            "host": snapshot.host,
-                            "expires": snapshot.expires,
-                        }),
-                    )
-                }
-                None => json_reply("200 OK", json!({})),
-            }
-        }
         // One-line answer for the iOS Shortcuts app: either a `frosskey://` deep
         // link to the oldest pending request, or an empty body. Deliberately
         // text/plain so the shortcut needs no JSON parsing.
