@@ -164,7 +164,7 @@ fn route(
                 .into_iter()
                 .filter_map(|t| store.snapshot(&t))
                 .filter(|s| s.status == "pending")
-                .map(snapshot_json)
+                .map(|s| snapshot_json_with_url(s, cfg))
                 .collect();
             json_reply("200 OK", json!({"pending": items}))
         }
@@ -177,7 +177,7 @@ fn route(
                 "text/html; charset=utf-8",
                 approval_page(&snapshot, cfg),
             ),
-            Some(snapshot) => json_reply("200 OK", snapshot_json(snapshot)),
+            Some(snapshot) => json_reply("200 OK", snapshot_json_with_url(snapshot, cfg)),
             None if wants_html => (
                 "404 Not Found",
                 "text/html; charset=utf-8",
@@ -347,6 +347,16 @@ fn approve(id: &str, body: &[u8], cfg: &Config, store: &Store, audit: &Audit) ->
         ),
         Err(e) => json_reply("400 Bad Request", json!({"error": e.to_string()})),
     }
+}
+
+/// Phone-reachable URL for a request, as a QR would encode it.
+fn snapshot_json_with_url(s: crate::store::Snapshot, cfg: &Config) -> serde_json::Value {
+    let url = format!("{}/r/{}", cfg.base_url.trim_end_matches('/'), s.code);
+    let mut value = snapshot_json(s);
+    if let Some(object) = value.as_object_mut() {
+        object.insert("url".into(), serde_json::json!(url));
+    }
+    value
 }
 
 fn snapshot_json(s: crate::store::Snapshot) -> serde_json::Value {

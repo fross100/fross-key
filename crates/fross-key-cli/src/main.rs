@@ -25,6 +25,7 @@ fn main() {
         Some("enable") => panic_switch(false),
         Some("enroll") => enroll(&args[1..]),
         Some("preauth") => preauth(&args[1..]),
+        Some("qr") => qr(),
         Some("log") => audit_log(&args[1..]),
         Some("doctor") => doctor(),
         Some("--version") | Some("-V") => {
@@ -55,6 +56,7 @@ fn usage() {
          \x20 pending                 list pending requests\n\
          \x20 enroll <hex> [--id]    enroll a device public key\n\
          \x20 preauth [--service S]  pre-approve the next unlock of a service\n\
+         \x20 qr                      print the pending request as a QR code\n\
          \x20 disable                 panic switch: PAM falls back to password\n\
          \x20 enable                  undo the panic switch\n\
          \x20 log [n]                 recent audit entries (default 20)\n\
@@ -509,6 +511,95 @@ fn panic_switch(disable: bool) -> i32 {
     }
 }
 
+/// Render the oldest pending request as a scannable terminal QR.
+fn qr() -> i32 {
+    let body = match http(
+        "GET",
+        &format!("{}/pending", base_url().trim_end_matches('/')),
+        None,
+    ) {
+        Ok((200, body)) => body,
+        Ok((code, body)) => {
+            eprintln!("daemon said {code}: {body}");
+            return 1;
+        }
+        Err(e) => {
+            eprintln!("daemon unreachable: {e}");
+            return 1;
+        }
+    };
+
+    let value: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let items = value
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let Some(item) = items.first() else {
+        println!("no pending requests");
+        return 0;
+    };
+    let Some(url) = item.get("url").and_then(Value::as_str) else {
+        eprintln!("daemon did not provide a URL");
+        return 1;
+    };
+
+    println!("{}", item.get("cmd").and_then(Value::as_str).unwrap_or("?"));
+    println!(
+        "{}",
+        item.get("service").and_then(Value::as_str).unwrap_or("?")
+    );
+    println!();
+    match render_qr(url) {
+        Some(art) => print!("{art}"),
+        None => {
+            eprintln!("cannot build QR");
+            return 1;
+        }
+    }
+    println!("{url}");
+    0
+}
+
+/// Two QR modules per character cell using half blocks, with a quiet zone.
+fn render_qr(text: &str) -> Option<String> {
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    let width = code.width();
+    let colors = code.to_colors();
+    let dark =
+        |x: usize, y: usize| y < width && x < width && colors[y * width + x] == qrcode::Color::Dark;
+
+    const QUIET: usize = 2;
+    let mut out = String::new();
+    for _ in 0..QUIET {
+        out.push_str(&" ".repeat(width + QUIET * 2));
+        out.push('\n');
+    }
+    let mut y = 0;
+    while y < width {
+        out.push_str(&" ".repeat(QUIET));
+        for x in 0..width {
+            let top = dark(x, y);
+            let bottom = dark(x, y + 1);
+            out.push(match (top, bottom) {
+                (true, true) => '\u{2588}',
+                (true, false) => '\u{2580}',
+                (false, true) => '\u{2584}',
+                (false, false) => ' ',
+            });
+        }
+        out.push_str(&" ".repeat(QUIET));
+        out.push('\n');
+        y += 2;
+    }
+    for _ in 0..QUIET {
+        out.push_str(&" ".repeat(width + QUIET * 2));
+        out.push('\n');
+    }
+    Some(out)
+}
+
 fn preauth(args: &[String]) -> i32 {
     let mut service = "omarchy-lock-password".to_string();
     let mut ttl = 300u64;
@@ -821,4 +912,14 @@ fn http(method: &str, url: &str, body: Option<&str>) -> std::io::Result<(u16, St
         .unwrap_or(0);
     let body = raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
     Ok((status, body))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn qr_renders_blocks() {
+        let art = super::render_qr("https://fromarchy.tailf2a03a.ts.net/r/1b9ec065").unwrap();
+        assert!(art.contains('\u{2588}') || art.contains('\u{2580}') || art.contains('\u{2584}'));
+        assert!(art.lines().count() > 12, "a URL should produce a dense QR");
+    }
 }
